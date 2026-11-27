@@ -685,7 +685,7 @@ async function sendBoost(pct, isFinal = false) {
 // كلُّ رسالةٍ إلى الإطار الأعلى وحدَه (`frameId: 0`) — لا إرسالَ بلا إطار (#24).
 // ⭐ **وخياراتُ المالك الأربع (2026-11-01: «حجم صوت الترجمه · اختيار سرعه الترجمه او تركه تلقائي ·
 // تغيير المترجم او صوت المترجم» ومصدرُ النصّ العربيّ)** تُحفظ في `settings.dub` بـ`safeSyncSet` (قرار 1:
-// `sync` وحدَه)، **والصوتُ لكلّ نظامٍ وحدَه** (§٣: أصواتُ الماك غيرُ أصوات الويندوز) — وتصل المحرّكَ مع
+// `sync` وحدَه — ⛔ **إلا مفتاحَي Azure: في `storage.local` منذ #169أ**، قرار المالك 2026-11-27)، **والصوتُ لكلّ نظامٍ وحدَه** (§٣: أصواتُ الماك غيرُ أصوات الويندوز) — وتصل المحرّكَ مع
 // «دبلِج» ومع كلّ تغيير (`GVZ_DUB_SET`)، فلا يقرأ المحرّكُ التخزينَ ولا يُنسى منها شيء.
 const DUB_REASON_TEXT = {
   gate: "الإضافة مطفأة أو هذا الموقع محظور",
@@ -796,10 +796,17 @@ function dubPlatform() {
   return /Windows/.test(navigator.userAgent) ? "Windows" : /Mac/.test(navigator.userAgent) ? "macOS" : "other";
 }
 
+// #169أ — المفتاحان من `storage.local` (`readAzKeys`)، وما في sync منهما بقيّةُ نسخةٍ أقدم لم تُهاجَر بعد: يُقرأ احتياطاً
+// كي لا تنقطع الدبلجة، ويُنقل في أوّل حفظ (`saveDubPrefs`) أو في `migrateAll`
+async function dubAzureOf(d) {
+  const legacy = d.azure || {}, local = await readAzKeys();
+  return { ...DUB_PREF_DEFAULT.azure, ...legacy, key: local.key || legacy.key || "", trKey: local.trKey || legacy.trKey || "" };
+}
+
 async function dubPrefs() {
   const data = await chrome.storage.sync.get({ settings: {} });
   const d = (data.settings || {}).dub || {};
-  return { ...DUB_PREF_DEFAULT, ...d, voice: { ...(d.voice || {}) }, azure: { ...DUB_PREF_DEFAULT.azure, ...(d.azure || {}) } };
+  return { ...DUB_PREF_DEFAULT, ...d, voice: { ...(d.voice || {}) }, azure: await dubAzureOf(d) };
 }
 
 // ما يصل المحرّك: الحجمُ 0..1 · السرعةُ «auto» أو رقم · الصوتُ لهذا النظام
@@ -1006,7 +1013,7 @@ async function saveDubPrefs(keepVoice, azFields) {
   const data = await chrome.storage.sync.get({ settings: {} });
   const settings = data.settings || {};
   const pr = { ...DUB_PREF_DEFAULT, ...(settings.dub || {}) };
-  const prevAz = { ...DUB_PREF_DEFAULT.azure, ...(pr.azure || {}) };
+  const prevAz = await dubAzureOf(pr);
   const engine = $("dubEngine")?.value === "azure" ? "azure" : "system";
   const shown = $("dubVoice")?.value || "", shownFor = $("dubVoice")?.dataset?.engine || "";
   const voice = { ...(pr.voice || {}) };
@@ -1021,8 +1028,12 @@ async function saveDubPrefs(keepVoice, azFields) {
   const azure = { key, region, trKey, trRegion,
     voice: !keepVoice && engine === "azure" && shownFor === "azure" && /^[a-z]{2}-[A-Z]{2}-[A-Za-z]+Neural$/.test(shown) ? shown : prevAz.voice };
   const src = $("dubSource")?.value;
+  // #169أ — السرّان إلى local **أوّلاً ومُتحقَّقاً منهما**، ثمّ sync بدونهما (فيُنقل ما بقي فيه من نسخةٍ أقدم)
+  const kept = await writeAzKeys({ key, trKey });
+  if (!kept.ok) { setStatus("bad", `تعذّر الحفظ: ${kept.message}`); return null; }
   settings.dub = { source: src === "device" || src === "azure" ? src : "yt", engine,
-    volume: Math.max(0, Math.min(100, Number($("dubVolume")?.value) || 0)), rate: $("dubRate")?.value || "auto", voice, azure,
+    volume: Math.max(0, Math.min(100, Number($("dubVolume")?.value) || 0)), rate: $("dubRate")?.value || "auto", voice,
+    azure: { region, trRegion, voice: azure.voice },
     wait: $("dubWait") ? !!$("dubWait").checked : pr.wait !== false };
   const res = await safeSyncSet({ settings });
   if (!res.ok) { setStatus("bad", `تعذّر الحفظ: ${res.message}`); return null; }

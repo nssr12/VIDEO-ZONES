@@ -152,7 +152,8 @@
       <label for="dubWait">الانتظار</label>
       <label class="dubVol"><input id="dubWait" type="checkbox" checked /><span>أوقف الفيديو لحظةً حتى يجهز الصوت</span></label>
     </div>
-    <!-- 168ح — مفتاحا Azure: تُدخلهما أنت ويُحفظان مع الإعدادات المتزامنة (قرارُ المالك 2026-11-01) -->
+    <!-- 168ح — مفتاحا Azure: تُدخلهما أنت · ⛔ ~~ويُحفظان مع الإعدادات المتزامنة (قرارُ المالك 2026-11-01)~~
+         #169أ: في storage.local وحدَه، لا يتزامنان ولا يدخلان ملفَّ النسخة الاحتياطية (قرارُ المالك 2026-11-27) -->
     <details class="dubAz" id="dubAzBox">
       <summary>إعدادات Azure</summary>
       <div class="dubOpts">
@@ -165,6 +166,7 @@
         <label for="dubAzTrRegion">منطقته</label>
         <input id="dubAzTrRegion" type="text" value="uaenorth" autocomplete="off" spellcheck="false" />
       </div>
+      <div class="dubNote" id="dubAzLocal">🔒 المفتاحان يُحفظان على هذا الجهاز وحده: لا يتزامنان مع حساب Google ولا يدخلان ملف النسخة الاحتياطية.</div>
       <button class="btn" id="dubAzTest" type="button">احفظ واختبر</button>
       <div class="dubNote" id="dubAzNote"></div>
     </details>

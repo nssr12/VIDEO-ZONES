@@ -1634,7 +1634,9 @@ const BACKUP_VERSION = 2;
 
 async function exportAllSettings() {
   // get(null) is the whole account, so every sp:* shard is included automatically.
-  const data = await chrome.storage.sync.get(null);
+  // #169أ — minus the two Azure keys: secrets never go into a file the user shares, even
+  // if an older version left them in sync and the migration has not run yet.
+  const data = backupDataOf(await chrome.storage.sync.get(null));
   const payload = {
     __vizExport: true,
     version: BACKUP_VERSION,
@@ -1687,7 +1689,8 @@ const MIGRATION_PART_TEXT = {
   profiles: "تجزئة قواعد المواقع",
   zones: "ترقية أوامر المربّعات",
   progressMode: "ترقية وضع شريط يوتيوب",
-  barButtons: "ترقية ترتيب أزرار الشريط"
+  barButtons: "ترقية ترتيب أزرار الشريط",
+  azureKeys: "نقل مفتاحَي Azure إلى هذا الجهاز"
 };
 
 function migrationFailureText(result) {

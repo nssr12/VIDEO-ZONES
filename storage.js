@@ -611,6 +611,75 @@ async function migrateBarButtons(pre) {
   return { ok: true, migrated: 1 };
 }
 
+// ── #169أ — مفتاحا Azure سرّان: في `storage.local` وحدَه (قرار المالك 2026-11-27) ──
+// **لا يتزامنان مع حساب Google ولا يدخلان ملفَّ النسخة الاحتياطية** — المفتاحُ سرّ، والملفُّ يُشارَك.
+// ⇒ وما ليس سرّاً (المنطقتان والصوت) يبقى في `settings.dub.azure` ويتزامن كما كان.
+const AZ_SECRET_FIELDS = ["key", "trKey"];
+const AZ_LOCAL_KEY = "dubAzKeys";
+
+// **حضورُ الحقل هو البوّابة لا قيمتُه** (قرار 97): مفتاحٌ فارغٌ في sync بقيّةُ نسخةٍ قديمة تُزال هي أيضاً
+function azSecretsIn(settings) {
+  const az = settings && settings.dub && settings.dub.azure;
+  return !!az && typeof az === "object" &&
+    AZ_SECRET_FIELDS.some((f) => Object.prototype.hasOwnProperty.call(az, f));
+}
+
+// يحذف السرَّين من `settings` (يُعدّله) ويُرجع ما كان فيهما
+function takeAzSecrets(settings) {
+  const out = { key: "", trKey: "" };
+  if (!azSecretsIn(settings)) return out;
+  const az = settings.dub.azure;
+  for (const f of AZ_SECRET_FIELDS) {
+    if (typeof az[f] === "string") out[f] = az[f];
+    delete az[f];
+  }
+  return out;
+}
+
+async function readAzKeys() {
+  const v = (await chrome.storage.local.get({ [AZ_LOCAL_KEY]: {} }))[AZ_LOCAL_KEY] || {};
+  return { key: typeof v.key === "string" ? v.key : "", trKey: typeof v.trKey === "string" ? v.trKey : "" };
+}
+
+// **الكتابةُ تُقرأ نتيجتُها** — فلا يُحذف من sync ما لم يثبت في local
+async function writeAzKeys(keys) {
+  const want = { key: String(keys.key || ""), trKey: String(keys.trKey || "") };
+  try {
+    await chrome.storage.local.set({ [AZ_LOCAL_KEY]: want });
+    const back = await readAzKeys();
+    if (back.key !== want.key || back.trKey !== want.trKey) return { ok: false, message: "تعذّر التحقّق من حفظ المفتاحين على هذا الجهاز" };
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, message: String(err?.message || err || "تعذّر حفظ المفتاحين على هذا الجهاز") };
+  }
+}
+
+// ملفُّ النسخة الاحتياطية: **نسخةٌ بلا السرَّين** — ولو بقيا في sync لأن الهجرة لم تقع بعد. والأصلُ لا يُمسّ
+function backupDataOf(data) {
+  const copy = JSON.parse(JSON.stringify(data || {}));
+  if (copy.settings && typeof copy.settings === "object") takeAzSecrets(copy.settings);
+  return copy;
+}
+
+// مفتاحٌ في sync ⇒ إلى local ثمّ يُحذف من sync. **ولكلّ حقلٍ: ما في local يغلب إن لم يكن فارغاً** — هو ما كتبته
+// هذه النسخةُ على هذا الجهاز، وما في sync قد كتبه جهازٌ بنسخةٍ أقدم. ⛔ **والحذفُ بعد كتابةٍ مُتحقَّقٍ منها لا معها**:
+// على الفشل يبقى الكائنُ المشترك كما هو، فلا يحذفهما جزءٌ بعده يكتب `settings` (شكلُ #118).
+async function migrateAzureKeys(pre) {
+  const settings = pre !== undefined ? pre : (await chrome.storage.sync.get({ settings: null })).settings;
+  if (!azSecretsIn(settings)) return { ok: true, migrated: 0 };
+  const legacy = takeAzSecrets(JSON.parse(JSON.stringify(settings)));
+  const local = await readAzKeys();
+  const merged = { key: local.key || legacy.key, trKey: local.trKey || legacy.trKey };
+  if (merged.key !== local.key || merged.trKey !== local.trKey) {
+    const kept = await writeAzKeys(merged);
+    if (!kept.ok) return { ok: false, reason: "local", message: kept.message };
+  }
+  takeAzSecrets(settings);
+  const written = await safeSyncSet({ settings });
+  if (!written.ok) return { ok: false, reason: "write", message: written.message };
+  return { ok: true, migrated: 1 };
+}
+
 // مدخل الهجرة الوحيد. يستدعيه background.js عند التثبيت والتحديث فيهاجر من لم
 // يفتح صفحة الإعدادات قط (البند #26)، وتستدعيه صفحة الإعدادات أيضاً — وأيّهما
 // جاء ثانياً وجد العمل منتهياً فلم يكتب شيئاً.
@@ -626,9 +695,11 @@ async function migrateAll() {
   const zones = await migrateZoneActions(settings);
   const progressMode = await migrateProgressBarMode(settings);
   const barButtons = await migrateBarButtons(settings);
+  // #169أ — آخرَها: لا يحذف السرَّين من الكائن المشترك إلا بعد أن ثبتا في local
+  const azureKeys = await migrateAzureKeys(settings);
   return {
     ok: profiles.ok !== false && zones.ok !== false && progressMode.ok !== false &&
-        barButtons.ok !== false,
-    profiles, zones, progressMode, barButtons
+        barButtons.ok !== false && azureKeys.ok !== false,
+    profiles, zones, progressMode, barButtons, azureKeys
   };
 }

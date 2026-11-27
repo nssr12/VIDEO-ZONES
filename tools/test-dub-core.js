@@ -615,6 +615,9 @@ vm.runInContext(CONSTS.map((n) => `var ${n} = ${constOf(n)};`).join("\n") + "\n"
     const qctx = { $: q$, dubTabId: 7, dubLast: null, dubPin: null, navigator: { userAgentData: { platform: "macOS" }, userAgent: "Mac" },
       chrome: { storage: { sync: { get: async () => ({ settings: JSON.parse(JSON.stringify(store.settings)) }) } } },
       safeSyncSet: async (o) => { store.settings = JSON.parse(JSON.stringify(o.settings)); return { ok: true }; },
+      // #169أ — المفتاحان في storage.local: مخزنٌ مزيّفٌ بواجهتَي storage.js (السلوكُ الحقيقيّ في test-azure-keys-local.js)
+      readAzKeys: async () => ({ key: "", trKey: "", ...store.local }),
+      writeAzKeys: async (k) => { store.local = { key: String(k.key || ""), trKey: String(k.trKey || "") }; return { ok: true }; },
       setStatus: (k, m) => { qctx.lastStatus = m; },
       dubSend: async (m) => {
         sent.push(m);
@@ -631,7 +634,7 @@ vm.runInContext(CONSTS.map((n) => `var ${n} = ${constOf(n)};`).join("\n") + "\n"
     vm.runInContext([grab("DUB_PREF_DEFAULT").replace(/^const /, "var "), SRCP.match(/const DUB_AZ_FALLBACK = \[[\s\S]*?\];/)[0].replace(/^const /, "var "),
       SRCP.match(/const DUB_AZ_REGION = [^\n]*/)[0].replace(/^const /, "var "), "var dubSaveErr = \"\", dubRestartTo = \"\", dubAzVoices = null, dubAzVoicesFor = \"\";",
       "var dubPrefChain = Promise.resolve();",
-      fnP("dubPlatform"), fnP("dubAzRegionOf"), fnP("dubOptsFrom"), fnA("dubPrefs"), fnA("saveDubPrefs"), fnP("onDubPrefChange"), fnA("onDubPrefChangeRun"),
+      fnP("dubPlatform"), fnP("dubAzRegionOf"), fnP("dubOptsFrom"), fnA("dubAzureOf"), fnA("dubPrefs"), fnA("saveDubPrefs"), fnP("onDubPrefChange"), fnA("onDubPrefChangeRun"),
       fnP("fillDubVoices"), fnA("dubAzVoiceList"), fnP("fillDubAzOptions"), fnA("fillDubAzVoiceSelect"), fnA("fillDubPrefsUI"), fnA("loadDubPrefsUI")].join("\n"), qctx);
     const set = (o) => Object.entries(o).forEach(([k, v]) => { const x = q$(k); if (typeof v === "boolean") x.checked = v; else x.value = v; });
     set({ dubSource: "yt", dubEngine: "azure", dubVoice: "Laila", dubRate: "auto", dubVolume: "80", dubWait: true, dubAzKey: "abcDEF0123456789abcdef0123456789",
