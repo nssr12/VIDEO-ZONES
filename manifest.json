@@ -5,7 +5,6 @@
   "description": "Control HTML5 videos on almost any site: keyboard/mouse/wheel remap, 3x3 interaction zones with click & keyboard triggers, per-site rule profiles, backup/restore, and overlay hints.",
   "permissions": [
     "storage",
-    "activeTab",
     "scripting"
   ],
   "host_permissions": [
