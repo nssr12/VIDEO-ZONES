@@ -289,7 +289,11 @@ dubAzKeys = { key: string, trKey: string }   // written by the popup only (write
 **A secret is not synced to the Google account and does not ride in a file the user shares** (owner, 2026-11-27).
 Decision 1 (everything in `sync`) still holds for every setting — this is its one exception, for the very reason
 decision 1 chose `sync`: syncing is what a secret must not do. `backupDataOf()` strips the keys from the export even
-if an older version left them in `sync`; `migrateAzureKeys()` (the last part of `migrateAll()`) moves them to
+if an older version left them in `sync`, **and an imported file never writes them to `sync`** (`importAllSettings`:
+`splitAzSecrets` before the write, `keepAzSecrets` after, with any key an earlier migration left in `sync` — which goes
+back to `sync`, where it already was, only if `local` cannot hold it (`restoreSyncAzSecrets` in `storage.js`, not in
+`options.js`, whose one UI save path stays `saveSettings`); #169أ, found in the #169ح review; a failure to keep
+them is reported even when the migration fails too); `migrateAzureKeys()` (the last part of `migrateAll()`) moves them to
 `local` per field — a non-empty `local` value wins — and deletes them from `sync` only after the `local` write
 was read back. Its gate is the field's presence (decision 97), so a user with no key ⛔ ~~never touches `local`~~ **never reads or
 writes `local` data — but since #169ح `migrateAll()` sets `local`'s access level for everyone (`azLocalTrusted`, no data).**
