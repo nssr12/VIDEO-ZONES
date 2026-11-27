@@ -240,8 +240,10 @@ settings = {
          rate: "auto" | "1" | "1.25" | "1.5" | "1.75" | "2",
          voice: { <platform>: voiceURI }, // per OS — macOS voices are not Windows voices
          wait: boolean,                   // round 3 — default TRUE (`!== false`): pause the video ≤3 s until the voice is ready
-         azure: { key, region, voice,     // owner decision 2026-11-01: the keys live HERE, in sync (so they also
-                  trKey, trRegion } },    // ride in a backup export). Region default "uaenorth"; never echoed in
+         azure: { region, voice,          // ⛔ ~~owner decision 2026-11-01: the keys live HERE, in sync (so they also
+                  trRegion } },           // ride in a backup export)~~ — #169أ, owner decision 2026-11-27 (decision 159):
+                                          // the two KEYS (key · trKey) live in chrome.storage.local — see below.
+                                          // Region default "uaenorth"; keys never echoed in
                                           // GVZ_DUB_STATUS, never logged, sent only as a header to the two Azure hosts.
                                           // Round 3: region and keys are validated in the popup BEFORE saving or any
                                           // request ("West Europe" ⇒ "westeurope"; a URL-like region is refused)
@@ -252,6 +254,22 @@ settings = {
   }                                     // CLEAN_PLAYER_OPTIONS (options.js) = CLEAN_PLAYER_ITEMS (content.js)
 }
 ```
+
+### `chrome.storage.local` — the two Azure keys, and nothing else (#169أ · decision 159)
+
+```js
+dubAzKeys = { key: string, trKey: string }   // written by the popup only (writeAzKeys, read back before success)
+```
+
+**A secret is not synced to the Google account and does not ride in a file the user shares** (owner, 2026-11-27).
+Decision 1 (everything in `sync`) still holds for every setting — this is its one exception, for the very reason
+decision 1 chose `sync`: syncing is what a secret must not do. `backupDataOf()` strips the keys from the export even
+if an older version left them in `sync`; `migrateAzureKeys()` (the last part of `migrateAll()`) moves them to
+`local` per field — a non-empty `local` value wins — and deletes them from `sync` only after the `local` write
+was read back. Its gate is the field's presence (decision 97), so a user with no key never touches `local`.
+The popup reads a key still in `sync` as a fallback, so dubbing keeps working until the first save moves it.
+⚠️ **Limit:** a device still on the old version reads its keys from `sync`, and loses them once a new-version device
+migrates them — sync is shared. Unpacked copies in different folders are different extensions and share nothing.
 
 Zone numbering: 1=A1 top-left → 9=C3 bottom-right (row-major). Labels are surfaced via `ZONE_LABELS` (`["A1","A2","A3","B1","B2","B3","C1","C2","C3"]`).
 
