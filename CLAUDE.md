@@ -51,12 +51,32 @@ There is no test suite. Verify UI changes manually in the browser.
 | `tools/icons.js` | **Icon registry — the one place.** Owner-designed SVGs (⛔ ~~19~~ — struck 2026-10-31, decisions 21 · 34: `VZ_ICONS` measured 26 keys; the count is read from the registry, never hand-written), uniform style (24-box, stroke currentColor, weight 1.7). `tools/preview-icons.html` is generated from it; `tools/icons.html` is the owner original, kept as the source of record. **Only `VZ_ICONS_SHIPPED` reaches `content.js`** — shipped weight with no user is dead code, and `tools/test-icons.js` reddens on it |
 | `tools/CHECKLIST.md` | The **current field-verification session's steps**, walkable — setup + numbered anchors, nothing else. **Fully right-to-left: it opens with `<div dir="rtl">` followed by a blank line (CommonMark ends that HTML block only at a blank line; without it the first heading renders as raw `# …`) and closes with `</div>` — ⚠️ measured 2026-11-02, that decides only the VS Code/Cursor preview: on GitHub every heading, paragraph and list carries its own `dir="auto"` that overrides the wrapper (so each must start with an Arabic letter; not guarded), and a chat link opens the text editor (`showTextDocument`), which stays left-to-right — tell the owner ⇧⌘V, and only the current session's steps stay — every earlier step is deleted, not kept, finished or still pending (⛔ ~~the Windows `س1`–`س15` are written back here when that session starts~~ — struck 2026-11-05, decision 21: that session wrote `دب29`–`دب47`, and the dub itself replaces most of those probes, AUDIT §١٠-د) — the full previous file is `git show c3461e6:tools/CHECKLIST.md`** (owner, 2026-11-02: «احذف كل الخطوات السابقه وابقي الخطوات الحاليه فقط ورتب الملف من اليمين للسيار rtl كامل»; `tools/test-checklist-place.js` reddens without the wrapper, the current anchors or the history pointer). Steps live here and nowhere else; `docs/HISTORY.md` (§17 سابقاً) keeps only the reasoning and open questions, and `tools/test-checklist-place.js` reddens if a numbered step reappears there (decision 41) |
 | `AUDIT.md` | Audit report — every numbered item and its status |
+| `PRIVACY.md` | **#169د** — the privacy policy (English, then Arabic), written from measured code: no servers · settings in `chrome.storage.sync` · Azure keys in `chrome.storage.local` · what the optional dubbing sends and to whom. Its GitHub URL goes in the store dashboard. `tools/test-network-inventory.js` reddens on any `fetch` whose destination it does not name, and on any remote code. Not shipped |
+| `store/` | **#169** — Chrome Web Store texts, never shipped: `listing-en.md` · `listing-ar.md` · `single-purpose.md` · `screenshots.md` · `permissions.md` (one justification per manifest permission) · `data-disclosure.md` (the "Privacy practices" answers). Guarded by `tools/test-store-listing.js` and `tools/test-permissions.js` |
 | `.claude/agents/` | **Sub-agent tiers (قرار 157)** — `scout` (Haiku 5.5, effort low) · `checker` (Sonnet 5.5, effort medium) · `skeptic` (Opus 5.5, effort high). Which one a task gets is decided by the «Sub-agents — classify before delegating» section below. Development only — never shipped |
 
 ## Packaging
 
-There is no build step, so the publish zip is assembled by hand. Exclude these —
-they are development artefacts and must not reach the Chrome Web Store package:
+⛔ ~~There is no build step, so the publish zip is assembled by hand. Exclude these —
+they are development artefacts and must not reach the Chrome Web Store package:~~
+— struck 2026-11-27 (#169و, decision 21). **The store zip is built, not assembled:**
+
+```bash
+node tools/build-store-zip.mjs           # ⇒ dist/video-zones-<version>.zip (dist/ is gitignored)
+node tools/build-store-zip.mjs --list    # the shipped list only, nothing written
+node tools/bench-store-zip.mjs           # on demand: unzip with the system unzip, load it unpacked in real Chrome
+```
+
+**Its list is what is kept, not what is stripped** (decision 144): `manifest.json`, everything the manifest
+references, then everything those HTML/JS/CSS files reference (`src`/`href` · `importScripts` · `files: [...]` ·
+`getURL`), traced until nothing new appears. **A reference to a missing file, a reference into a development
+folder, or a manifest key the build does not know (`default_locale`, `web_accessible_resources`…) stops it** — teach
+it before shipping. The bytes are deterministic (sorted names, fixed 1980-01-01 time), like `make-icons.js`.
+`tools/test-store-zip.js` guards the list and the zip; `bench-store-zip` loads it with two broken copies as
+witnesses (no `content.js` ⇒ Chrome refuses it · no `storage.js` ⇒ the options page throws).
+⛔ **The first upload to the store has a release condition — see `HANDOFF.md` §0** (decision 159). Nothing here uploads.
+
+What stays out — **a description now, not the mechanism**:
 
 ```
 tools/        # e.g. tools/make-icons.js — regenerates icons/*.png, needs only node's zlib
@@ -66,6 +86,8 @@ AUDIT.html    # rendered audit view (already gitignored)
 HANDOFF.md    # work-state handoff
 docs/         # DECISIONS · PLATFORMS · HISTORY · REFERENCE — مراجع عمل لا منتج
 .claude/      # sub-agent tier definitions (قرار 157)
+store/        # store listing texts and form answers (#169) — PRIVACY.md is linked from the dashboard, not shipped
+PRIVACY.md · README.md · AGENTS.md · package*.json · eslint.config.mjs · node_modules/ · dist/
 .git/ .gitignore CLAUDE.md
 ```
 
