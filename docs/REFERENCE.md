@@ -64,11 +64,17 @@
 `storage.js` إلى وحدة ES يكسر تحميلها كسكربت عادي في `popup.html` و`options.html`،
 **ويُدخل `export` داخل الكتل المقترنة نصّياً فيُسقط `tools/test-migration.js`**.
 
-**`background.js` لا يفعل شيئاً سوى الهجرة**
-مستمع واحد `chrome.runtime.onInstalled`. لا `chrome.runtime.onUpdated` في الـ API
-أصلاً — التحديث هو `onInstalled` بـ `reason === "update"`. أي مستمع ثانٍ أو أي
-منطق منقول إليه يخالف قرار المالك 10، و`tools/test-sw-migration.js` يعدّ
-`addListener` ويفشل إن زاد.
+⛔ ~~**`background.js` لا يفعل شيئاً سوى الهجرة**~~
+~~مستمع واحد `chrome.runtime.onInstalled`. لا `chrome.runtime.onUpdated` في الـ API~~
+~~أصلاً — التحديث هو `onInstalled` بـ `reason === "update"`. أي مستمع ثانٍ أو أي~~
+~~منطق منقول إليه يخالف قرار المالك 10، و`tools/test-sw-migration.js` يعدّ~~
+~~`addListener` ويفشل إن زاد.~~
+— **سُحب 2026-11-27 (قرار 21 · قرار 161، #169ح)، ونصُّه الآن:**
+
+**`background.js` مستمعان بعينهما ولا ثالث** — `chrome.runtime.onInstalled` للهجرة (لا `chrome.runtime.onUpdated` في الـ API
+أصلاً — التحديث هو `onInstalled` بـ `reason === "update"`) · و`chrome.runtime.onMessage` ⇐ `azOnMessage` (`azure_sw.js`: طلبا Azure
+للدبلجة). **أيُّ ثالثٍ أو منطقٍ منقولٍ إليه غيرُهما يخالف قرار 10 كما وسّعه قرار 161**، و`tools/test-sw-migration.js` يعدّ
+`addListener` في `background.js` **وما سُجّل فعلاً حين تُحمَّل ملفّاتُ عامل الخدمة كلُّها**، ويفشل إن زاد.
 
 **`safeSyncSet` هو مسار الكتابة الوحيد إلى `storage.sync`**
 يفحص الحدود الثلاثة (8KB للعنصر · 100KB للمجموع · 512 عنصراً) قبل الكتابة، ثم

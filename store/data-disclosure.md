@@ -23,7 +23,7 @@ The developer has no server and receives nothing. The form asks what the extensi
 | Data type | Ticked? | Why |
 |---|---|---|
 | Website content | **Yes** | Only with the optional dubbing, when the user turns it on. (1) The caption text of the YouTube video. It goes to Microsoft Translator (`api.cognitive.microsofttranslator.com`) when the user picks the Azure translator with their own key. Arabic sentences go to Microsoft Azure Speech (`<region>.tts.speech.microsoft.com`) when the user picks Azure voices. (2) One caption request per video to youtube.com, the same one the YouTube player makes, when the user picks a translating source. |
-| Authentication information | **Yes** | Only if the user enters Azure keys. They are kept in `chrome.storage.local` on the device and sent only as a request header to the two Microsoft hosts they belong to (`api.cognitive.microsofttranslator.com` and `<region>.tts.speech.microsoft.com`), to authenticate the user's own requests. They are never synced, never put in the backup file and never logged. |
+| Authentication information | **Yes** | Only if the user enters Azure keys. They are kept in `chrome.storage.local` on the device (restricted to the extension's own pages and service worker; content scripts cannot read it), read there by the extension's background service worker, and sent only as a request header to the two Microsoft hosts they belong to (`api.cognitive.microsofttranslator.com` and `<region>.tts.speech.microsoft.com`), to authenticate the user's own requests. They are never synced, never put in the backup file and never logged. |
 | Personally identifiable information | No | Not read, stored or sent. |
 | Health information | No | — |
 | Financial and payment information | No | — |

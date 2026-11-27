@@ -30,7 +30,7 @@ Dubbing starts only when you press **Dub** in the extension's popup on a YouTube
 | Voice: **device voices** | Speech is produced by your operating system. If you pick a voice that is not on your device (the popup marks these "(عبر الشبكة)", for example Chrome's Google voices), **Chrome itself** sends the text to Google to produce the audio. |
 | Azure voice list · button **Save and test** | Your speech key goes to Azure Speech to list its Arabic voices (when the popup shows the Azure voices, and when you test). The test also sends the word "Hello" and your translator key to Microsoft Translator. |
 
-Your Azure keys are sent only as a request header to those two Microsoft hosts, and never anywhere else. They are never shown in the extension's status lines and never logged. Microsoft processes what it receives under your own Azure subscription and Microsoft's terms.
+The Azure requests are made by the extension's own background service worker, not by the YouTube page. The extension's script inside web pages never holds your keys and cannot read the storage where they are kept: only the extension's own pages and its background service worker can. Your Azure keys are sent only as a request header to those two Microsoft hosts, and never anywhere else. They are never shown in the extension's status lines and never logged. Microsoft processes what it receives under your own Azure subscription and Microsoft's terms.
 
 While capturing captions, the extension briefly changes YouTube's own caption-language preference in that page's storage, then writes the previous values back. Those values never leave the page.
 
@@ -80,7 +80,7 @@ Questions or concerns: open an issue at <https://github.com/nssr12/VIDEO-ZONES/i
 | الصوت: **أصوات الجهاز** | ينطقها نظام تشغيلك. وإن اخترت صوتاً ليس على جهازك (تكتب النافذة بجانبه «(عبر الشبكة)»، مثل أصوات Google في كروم) فـ**كروم نفسه** يرسل النصّ إلى Google ليصنع الصوت. |
 | قائمة أصوات Azure · زرّ **«احفظ واختبر»** | يذهب مفتاح الكلام إلى Azure Speech ليعرض أصواته العربية (حين تعرض النافذة أصوات Azure، وحين تختبر). ويرسل الاختبار أيضاً كلمة «Hello» ومفتاح المترجم إلى Microsoft Translator. |
 
-لا يُرسل مفتاحا Azure إلا ترويسةً في طلبٍ إلى مضيفَي Microsoft هذين، ولا يُرسلان إلى أيّ مكانٍ آخر. ولا يظهران في أسطر الحالة ولا يُسجَّلان. وتعالج Microsoft ما يصلها باشتراكك أنت في Azure وبشروطها.
+وطلبات Azure يرسلها عامل الخدمة الخاصّ بالإضافة في الخلفية، لا صفحةُ YouTube. وسكربت الإضافة داخل صفحات المواقع لا يحمل مفتاحيك ولا يستطيع قراءة المخزن الذي يُحفظان فيه: لا يقرؤه إلا صفحاتُ الإضافة نفسِها وعاملُ خدمتها. ولا يُرسل مفتاحا Azure إلا ترويسةً في طلبٍ إلى مضيفَي Microsoft هذين، ولا يُرسلان إلى أيّ مكانٍ آخر. ولا يظهران في أسطر الحالة ولا يُسجَّلان. وتعالج Microsoft ما يصلها باشتراكك أنت في Azure وبشروطها.
 
 وأثناء التقاط الترجمة تغيّر الإضافة لحظةً تفضيلَ لغة الترجمة الذي يحفظه YouTube في تخزين تلك الصفحة، ثمّ تعيد القيم السابقة كما كانت. ولا تخرج هذه القيم من الصفحة.
 
