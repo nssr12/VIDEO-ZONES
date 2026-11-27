@@ -22,11 +22,13 @@ const POPUP = [
   slice("popup.js", "const DUB_AZ_REGION", "// تغييرٌ والدبلجةُ تعمل")
 ].join("\n");
 const EXPORT = slice("options.js", "const BACKUP_VERSION", "// → null when the file is safe");
+const IMPORT = slice("options.js", "const BACKUP_VERSION", "function setupBackupUI");
 
 const KEY = "AAAABBBBCCCCDDDD1111", TRKEY = "EEEEFFFFGGGGHHHH2222", OTHER = "ZZZZYYYYXXXXWWWW9999";
 const clone = (v) => JSON.parse(JSON.stringify(v));
 
 // قسمُ تخزين مزيّف: `mode` = "ok" · "throw" (set يرمي) · "lose" (set يقبل ولا يحفظ) · "open" (لا `setAccessLevel`: متصفّحٌ لا يحصر)
+// · "after1" (الكتابةُ الأولى تُقبل وما بعدها يُرفض: استيرادٌ نجح ثمّ هجرةٌ فشلت — [8])
 // و`setAccessLevel` يُسجَّل بترتيبه بين العمليات — #169ح: لا يُكتب سرٌّ قبل أن يُحصر `local` في الإضافة
 function makeArea(initial, mode = "ok") {
   let data = clone(initial || {});
@@ -44,12 +46,15 @@ function makeArea(initial, mode = "ok") {
         return Promise.resolve(o);
       },
       set(obj) {
-        log.push(["set", Object.keys(obj)]);
+        log.push(["set", Object.keys(obj), clone(obj)]);          // الحمولةُ معها: [8] يبحث فيها عن المفتاح نفسِه
         if (mode === "throw") return Promise.reject(new Error("local write refused"));
-        if (mode === "ok") Object.assign(data, clone(obj));
+        if (mode === "after1" && log.filter(([op]) => op === "set").length > 1) return Promise.reject(new Error("QUOTA_BYTES quota exceeded"));
+        // ⚠️ «open» متصفّحٌ يكتب ولا يحصر — ⛔ ~~لا يحفظ~~ (كان يُقرأ الفارغُ بعده فيمرّ تحقّقُ الكتابة صدفةً — مراجعةُ إصلاح الاستيراد)
+        if (mode === "ok" || mode === "open" || mode === "after1") Object.assign(data, clone(obj));
         return Promise.resolve();
       },
       remove(k) { log.push(["remove", k]); delete data[k]; return Promise.resolve(); },
+      clear() { log.push(["clear"]); data = {}; return Promise.resolve(); },
       ...(mode === "open" ? {} : { setAccessLevel(o) { log.push(["access", o && o.accessLevel]); return Promise.resolve(); } })
     }
   };
@@ -212,6 +217,97 @@ const noSecretsIn = (az) => !("key" in az) && !("trKey" in az);
     check("⭐ بلا حصر ومفتاحان فارغان ⇐ يُكتبان (حفظُ الدبلجة لا يُرفض لمن لا مفتاحَ له)", e4 && e4.ok === true && local4.sets() === 1, { e4, log: local4.log });
     const s4 = local4.sets(), t4 = await ctx4.writeAzKeys({ key: "", trKey: TRKEY });
     check("⛔ وبلا حصر ومفتاحُ المترجم وحدَه ⇐ يُرفض ولا يُكتب", t4 && t4.ok === false && local4.sets() === s4, { t4, log: local4.log });
+  }
+
+  console.log("\n[8] #169أ (مراجعةُ #169ح الثانية) — استيرادُ ملفٍّ قديمٍ يحمل المفتاحين لا يكتبهما في sync أبداً");
+  {
+    // `importAllSettings` الحقيقيّة على المخزنين؛ والملفُّ من نسخةٍ سبقت #169أ (المفتاحان في settings.dub.azure)
+    const OLD = { __vizExport: true, version: 1, data: { settings: legacySettings({ key: KEY, trKey: TRKEY }) } };
+    const run = async (sync, local) => {
+      const statuses = [], deferred = [];
+      const ctx = load(sync, local, IMPORT);
+      Object.assign(ctx, { confirm: () => true, setBackupStatus: (k, t) => statuses.push([k, t]), downloadJSON() {},
+        location: { reload() {} }, setTimeout: (f, ms) => { deferred.push(ms); return 0; }, structuredClone });
+      ctx.chrome.tabs = { query: () => Promise.resolve([]), sendMessage: () => Promise.resolve() };
+      await ctx.importAllSettings({ text: () => Promise.resolve(JSON.stringify(OLD)) });
+      return { statuses, deferred };
+    };
+    const carries = (area) => area.log.filter(([op]) => op === "set").some(([, , obj]) => JSON.stringify(obj).includes(KEY) || JSON.stringify(obj).includes(TRKEY));
+
+    const sync1 = makeArea({ settings: { blockedHosts: [] } }), local1 = makeArea({});
+    const r1 = await run(sync1, local1);
+    check("⭐ لا كتابةَ في sync تحمل أيَّ مفتاح (ولا مرّة — لا مؤقّتاً قبل الهجرة)", !carries(sync1) && sync1.sets() >= 1, sync1.log.map(([op, k]) => op + ":" + k));
+    check("والإعداداتُ الأخرى استُوردت (الصوتُ والمنطقة) بلا الحقلين", azOf(sync1).region === "westeurope" && sync1.dump().settings.dub.volume === 80 &&
+      !("key" in azOf(sync1)) && !("trKey" in azOf(sync1)), azOf(sync1));
+    check("والمفتاحان في local", local1.dump().dubAzKeys?.key === KEY && local1.dump().dubAzKeys?.trKey === TRKEY, local1.dump());
+    check("⭐ والحصرُ قبل أن يُكتبا فيه", firstOf(local1, "access") >= 0 && firstOf(local1, "access") < firstOf(local1, "set"), local1.log.map(([op]) => op));
+    check("و«تم» يُقال", r1.statuses.some(([k]) => k === "ok") && !r1.statuses.some(([k]) => k === "bad"), r1.statuses);
+
+    // ما في local غيرَ فارغٍ يغلب (القاعدةُ نفسُها في الهجرة)
+    const sync2 = makeArea({}), local2 = makeArea({ dubAzKeys: { key: OTHER, trKey: "" } });
+    await run(sync2, local2);
+    check("مفتاحٌ في local يغلب ما في الملفّ، والفارغُ يأخذ من الملفّ", local2.dump().dubAzKeys?.key === OTHER && local2.dump().dubAzKeys?.trKey === TRKEY && !carries(sync2), local2.dump());
+
+    // متصفّحٌ لا يحصر: لا يُكتب السرّ في local، **ولا في sync بديلاً**، ويُقال للمستخدم ما وقع ولا «تم»
+    const sync3 = makeArea({}), local3 = makeArea({}, "open");
+    const r3 = await run(sync3, local3);
+    check("⛔ بلا حصر ⇐ لا مفتاحَ في local ولا في sync", !carries(sync3) && local3.sets() === 0, { sync: sync3.log.map(([op]) => op), local: local3.log.map(([op]) => op) });
+    check("⛔ ويُقال إنهما لم يُحفظا وأين يُدخلان — لا «تم» ولا إعادةَ تحميلٍ تمحو القول",
+      r3.statuses.some(([k, t]) => k === "bad" && /مفتاحا Azure/.test(t) && /نافذة الإضافة/.test(t)) && !r3.statuses.some(([k]) => k === "ok") && r3.deferred.length === 0, r3);
+    check("⛔ ومتصفّحٌ لا يحصر ⇐ «حدّث كروم ثمّ أدخلهما» مرّةً واحدة (الإدخالُ من النافذة يُرفض مثلَه حتى يُحدَّث)",
+      r3.statuses.some(([k, t]) => k === "bad" && /حدّث كروم ثمّ أدخلهما/.test(t) && (t.match(/حدّث كروم/g) || []).length === 1), r3.statuses);
+
+    // ⭐ مراجعةُ إصلاح الاستيراد — **فشلان معاً** (حفظُ المفتاحين · وجزءٌ من الهجرة): ⛔ ~~رسالةُ الهجرة وحدَها والمفتاحان يضيعان بلا كلمة~~
+    const OLD5 = JSON.parse(JSON.stringify(OLD));
+    OLD5.data.siteProfiles = { "twitch.tv": { enabled: true, mappings: [{ from: "Mouse2", to: "ACTION:TOGGLE_PLAY" }] } };
+    const sync5 = makeArea({}, "after1"), local5 = makeArea({}, "open");
+    const ctx5 = load(sync5, local5, IMPORT), st5 = [];
+    Object.assign(ctx5, { confirm: () => true, setBackupStatus: (k, t) => st5.push([k, t]), downloadJSON() {}, location: { reload() {} }, setTimeout: () => 0, structuredClone });
+    ctx5.chrome.tabs = { query: () => Promise.resolve([]), sendMessage: () => Promise.resolve() };
+    await ctx5.importAllSettings({ text: () => Promise.resolve(JSON.stringify(OLD5)) });
+    check("⭐ فشلان معاً ⇐ الرسالةُ تقول الاثنين: الهجرةَ والمفتاحين", st5.length === 1 && st5[0][0] === "bad" && /تعذّرت/.test(st5[0][1]) && /مفتاحا Azure/.test(st5[0][1]), st5);
+    check("ولا مفتاحَ في sync ولا في local (فالقولُ هو ما بقي للمستخدم)", !carries(sync5) && local5.sets() === 0, { sync: sync5.log.map(([op]) => op), local: local5.log.map(([op]) => op) });
+
+    // ⭐ مراجعةُ إصلاح الاستيراد — **مفتاحان بقيا في sync** (هجرةٌ لم تنقلهما) **وملفٌّ بلا مفتاحين**: ⛔ ~~المسحُ يمحوهما بلا كلمة~~
+    const sync6 = makeArea({ settings: legacySettings({ key: KEY, trKey: TRKEY }) }), local6 = makeArea({});
+    const ctx6 = load(sync6, local6, IMPORT), st6 = [];
+    Object.assign(ctx6, { confirm: () => true, setBackupStatus: (k, t) => st6.push([k, t]), downloadJSON() {}, location: { reload() {} }, setTimeout: () => 0, structuredClone });
+    ctx6.chrome.tabs = { query: () => Promise.resolve([]), sendMessage: () => Promise.resolve() };
+    const OLD6 = JSON.parse(JSON.stringify(OLD)); delete OLD6.data.settings.dub.azure.key; delete OLD6.data.settings.dub.azure.trKey;
+    await ctx6.importAllSettings({ text: () => Promise.resolve(JSON.stringify(OLD6)) });
+    check("⭐ مفتاحان كانا في sync وملفٌّ بلا مفتاحين ⇐ صارا في local، ولا كتابةَ في sync تحملهما، و«تم»",
+      local6.dump().dubAzKeys?.key === KEY && local6.dump().dubAzKeys?.trKey === TRKEY && !carries(sync6) && st6.some(([k]) => k === "ok"), { local: local6.dump(), st6 });
+
+    // ⭐ مراجعةُ إصلاح الاستيراد الثانية — **والمتصفّحُ نفسُه لا يحصر** (وهو ما أبقاهما في sync): ⛔ ~~يُمحَيان ولا يُحفظان~~ ⇒ **يعودان
+    // حيث كانا، فالدبلجةُ تعمل كما قبل الاستيراد**، ويُقال لماذا — وما في الملفّ لا يُكتب في sync أبداً
+    const sync7 = makeArea({ settings: legacySettings({ key: KEY, trKey: TRKEY }) }), local7 = makeArea({}, "open");
+    const ctx7 = load(sync7, local7, IMPORT), st7 = [];
+    Object.assign(ctx7, { confirm: () => true, setBackupStatus: (k, t) => st7.push([k, t]), downloadJSON() {}, location: { reload() {} }, setTimeout: () => 0, structuredClone });
+    ctx7.chrome.tabs = { query: () => Promise.resolve([]), sendMessage: () => Promise.resolve() };
+    const before7 = await ctx7.azKeysNow();
+    await ctx7.importAllSettings({ text: () => Promise.resolve(JSON.stringify(OLD6)) });
+    const after7 = await ctx7.azKeysNow();
+    check("⭐ متصفّحٌ لا يحصر ومفتاحان في sync وملفٌّ بلا مفتاحين ⇐ يقرؤهما عاملُ الخدمة بعد الاستيراد كما قبله",
+      before7.key === KEY && after7.key === KEY && after7.trKey === TRKEY && local7.sets() === 0, { before7: !!before7.key, after7: { key: after7.key === KEY, trKey: after7.trKey === TRKEY }, local: local7.log.map(([op]) => op) });
+    check("ويُقال إنهما بقيا في المتزامن ولماذا — و«حدّث كروم» مرّةً واحدة",
+      st7.some(([k, t]) => k === "bad" && /بقي ما كان منهما في المتزامن/.test(t) && (t.match(/حدّث كروم/g) || []).length === 1), st7);
+    // وما في الملفّ لا يعود معهما: ملفٌّ بمفتاحين آخرين ⇐ لا يُكتبان في sync، ويعود ما كان فيه
+    const sync8 = makeArea({ settings: legacySettings({ key: OTHER, trKey: "" }) }), local8 = makeArea({}, "open");
+    const ctx8 = load(sync8, local8, IMPORT);
+    Object.assign(ctx8, { confirm: () => true, setBackupStatus() {}, downloadJSON() {}, location: { reload() {} }, setTimeout: () => 0, structuredClone });
+    ctx8.chrome.tabs = { query: () => Promise.resolve([]), sendMessage: () => Promise.resolve() };
+    await ctx8.importAllSettings({ text: () => Promise.resolve(JSON.stringify(OLD)) });
+    check("⛔ ومفتاحا الملفّ لا يُكتبان في sync — يعود ما كان فيه وحدَه",
+      !carries(sync8) && azOf(sync8).key === OTHER && !("trKey" in azOf(sync8)), { az: { key: azOf(sync8).key === OTHER ? "OTHER" : azOf(sync8).key ? "?" : "", trKey: "trKey" in azOf(sync8) } });
+
+    // ملفٌّ بلا مفتاحين: لا يُلمس local بكتابة، والاستيرادُ كما كان
+    const sync4 = makeArea({}), local4 = makeArea({});
+    const OLD4 = JSON.parse(JSON.stringify(OLD)); delete OLD4.data.settings.dub.azure.key; delete OLD4.data.settings.dub.azure.trKey;
+    const ctx4 = load(sync4, local4, IMPORT);
+    Object.assign(ctx4, { confirm: () => true, setBackupStatus() {}, downloadJSON() {}, location: { reload() {} }, setTimeout: () => 0, structuredClone });
+    ctx4.chrome.tabs = { query: () => Promise.resolve([]), sendMessage: () => Promise.resolve() };
+    await ctx4.importAllSettings({ text: () => Promise.resolve(JSON.stringify(OLD4)) });
+    check("وملفٌّ بلا مفتاحين ⇐ لا كتابةَ في local", local4.sets() === 0 && sync4.sets() >= 1, local4.log.map(([op]) => op));
   }
 
   console.log(`\n${fail === 0 ? "✅" : "❌"} نجح ${pass} / فشل ${fail}\n`);

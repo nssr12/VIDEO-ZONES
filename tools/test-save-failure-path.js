@@ -50,7 +50,9 @@ const saveFn = optionsSrc.slice(optionsSrc.indexOf("async function saveSettings(
 ok("والنداء داخل saveSettings", saveFn.slice(0, saveFn.indexOf("\n}")).includes("safeSyncSet("));
 ok("ومسار الفشل يجدول الإرجاع", /pendingRevertSeq = seq;\s*\n?\s*flushPendingRevert\(\)/.test(optionsSrc));
 // الاستثناء المُعلن: الاستيراد يكتب مباشرة بلقطته
-ok("والاستيراد يبقى استثناءً معلناً", optionsSrc.includes("chrome.storage.sync.set(parsed.data)"));
+// ⛔ ~~`chrome.storage.sync.set(parsed.data)`~~ — #169أ: الاستيراد يكتب الملفَّ بلا السرَّين (`toSync`)، **والاستثناءُ نفسُه باقٍ:**
+// كتابةٌ مباشرة بلقطتها لا بـ`safeSyncSet` — أُصلحت المرساة لا التأكيد (قرار 33)
+ok("والاستيراد يبقى استثناءً معلناً", optionsSrc.includes("chrome.storage.sync.set(toSync)"));
 
 // ── [ب] لا واجهة تُطبَّق بعد حفظٍ فاشل ─────────────────────────────────────
 console.log("\n[ب] الأفعال التي تبني واجهتها على النجاح");

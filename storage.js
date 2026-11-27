@@ -647,12 +647,12 @@ async function readAzKeys() {
 // `onChanged` · **ويبقى بعد إعادة تحميل الإضافة وبعد إعادة تشغيل المتصفّح** · و`storage.sync` لسكربت المحتوى كما كان (لا يقرأ `local` أصلاً).
 async function azLocalTrusted() {
   const L = chrome.storage && chrome.storage.local;
-  if (!L || typeof L.setAccessLevel !== "function") return { ok: false, message: "المتصفّح لا يتيح حصرَ تخزين الإضافة فيها — حدّث كروم" };
+  if (!L || typeof L.setAccessLevel !== "function") return { ok: false, reason: "unsealable", message: "المتصفّح لا يتيح حصرَ تخزين الإضافة فيها — حدّث كروم" };
   try {
     await L.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
     return { ok: true };
   } catch (err) {
-    return { ok: false, message: String(err?.message || err || "تعذّر حصرُ تخزين الإضافة فيها") };
+    return { ok: false, reason: "seal", message: String(err?.message || err || "تعذّر حصرُ تخزين الإضافة فيها") };
   }
 }
 
@@ -664,7 +664,7 @@ async function azLocalTrusted() {
 async function writeAzKeys(keys) {
   const want = { key: String(keys.key || ""), trKey: String(keys.trKey || "") };
   const sealed = await azLocalTrusted();
-  if (!sealed.ok && (want.key || want.trKey)) return { ok: false, message: sealed.message };
+  if (!sealed.ok && (want.key || want.trKey)) return { ok: false, reason: sealed.reason, message: sealed.message };
   try {
     await chrome.storage.local.set({ [AZ_LOCAL_KEY]: want });
     const back = await readAzKeys();
@@ -704,11 +704,37 @@ async function azKeyTag(key) {
   return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, "0")).join("").slice(0, 32);
 }
 
+// نسخةٌ من بياناتٍ بلا السرَّين، والسرّان معها — **للتصدير والاستيراد معاً، والأصلُ لا يُمسّ**
+function splitAzSecrets(data) {
+  const copy = JSON.parse(JSON.stringify(data || {}));
+  const secrets = copy.settings && typeof copy.settings === "object" ? takeAzSecrets(copy.settings) : { key: "", trKey: "" };
+  return { data: copy, secrets };
+}
+
 // ملفُّ النسخة الاحتياطية: **نسخةٌ بلا السرَّين** — ولو بقيا في sync لأن الهجرة لم تقع بعد. والأصلُ لا يُمسّ
 function backupDataOf(data) {
-  const copy = JSON.parse(JSON.stringify(data || {}));
-  if (copy.settings && typeof copy.settings === "object") takeAzSecrets(copy.settings);
-  return copy;
+  return splitAzSecrets(data).data;
+}
+
+// #169أ — مفتاحا sync قبل الاستيراد يعودان إليه حين لا يُحفظان في local (`importAllSettings`): **حقولُ اللقطة وحدَها**، فوق ما
+// كتبه الاستيراد — حيث كانا، فلا كشفَ جديد. ⚠️ **هنا لا في `options.js`:** كتابةُ تخزينٍ كالهجرة، وحفظُ الواجهة هناك موضعُه
+// `saveSettings` وحدَه (`tools/test-save-failure-path.js` [أ])
+async function restoreSyncAzSecrets(snap) {
+  const s = (await chrome.storage.sync.get({ settings: {} })).settings || {};
+  s.dub = s.dub && typeof s.dub === "object" ? s.dub : {};
+  s.dub.azure = s.dub.azure && typeof s.dub.azure === "object" ? s.dub.azure : {};
+  if (snap.key) s.dub.azure.key = snap.key;
+  if (snap.trKey) s.dub.azure.trKey = snap.trKey;
+  return safeSyncSet({ settings: s });
+}
+
+// السرّان إلى local — **ولكلّ حقلٍ: ما في local يغلب إن لم يكن فارغاً** (`azKeysMerge`): قاعدةُ الهجرة والاستيراد معاً، لا نسختان.
+// ولا كتابةَ إن لم يتغيّر شيء
+async function keepAzSecrets(secrets) {
+  const local = await readAzKeys();
+  const merged = azKeysMerge(local, secrets);
+  if (merged.key === local.key && merged.trKey === local.trKey) return { ok: true };
+  return writeAzKeys(merged);
 }
 
 // مفتاحٌ في sync ⇒ إلى local ثمّ يُحذف من sync. **ولكلّ حقلٍ: ما في local يغلب إن لم يكن فارغاً** — هو ما كتبته
@@ -717,13 +743,8 @@ function backupDataOf(data) {
 async function migrateAzureKeys(pre) {
   const settings = pre !== undefined ? pre : (await chrome.storage.sync.get({ settings: null })).settings;
   if (!azSecretsIn(settings)) return { ok: true, migrated: 0 };
-  const legacy = takeAzSecrets(JSON.parse(JSON.stringify(settings)));
-  const local = await readAzKeys();
-  const merged = { key: local.key || legacy.key, trKey: local.trKey || legacy.trKey };
-  if (merged.key !== local.key || merged.trKey !== local.trKey) {
-    const kept = await writeAzKeys(merged);
-    if (!kept.ok) return { ok: false, reason: "local", message: kept.message };
-  }
+  const kept = await keepAzSecrets(takeAzSecrets(JSON.parse(JSON.stringify(settings))));
+  if (!kept.ok) return { ok: false, reason: "local", message: kept.message };
   takeAzSecrets(settings);
   const written = await safeSyncSet({ settings });
   if (!written.ok) return { ok: false, reason: "write", message: written.message };

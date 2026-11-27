@@ -1726,10 +1726,18 @@ async function importAllSettings(file) {
   // Deliberately NOT safeSyncSet: its guard measures storage as it is now, but we
   // are about to clear it, so every check would be against a total that no longer
   // exists. The snapshot restore below is this path's safety net instead.
+  // ⛔ #169أ (مراجعةُ #169ح الثانية) — **ملفٌّ من نسخةٍ سبقت #169أ يحمل مفتاحَي Azure في `settings.dub.azure`** (كانا في sync
+  // فيُصدَّران)، **وكتابتُه كما هو كانت تضعهما في sync**: فيصلان كلَّ سكربت محتوى في كلّ إطار (`storage.onChanged`) ويتزامنان مع
+  // حساب Google قبل أن تنقلهما الهجرة — **ويبقيان فيه إن فشلت.** ⇒ **يُنزعان قبل أن يُكتب شيء، ويُحفظان في local بعد الكتابة**
+  const { data: toSync, secrets: fromFile } = splitAzSecrets(parsed.data);
   const snapshot = await chrome.storage.sync.get(null);
+  // ⭐ **ومفتاحان بقيا في sync** (هجرةٌ لم تنقلهما: متصفّحٌ لا يحصر، أو كتابةٌ في local فشلت) **يمحوهما المسحُ أدناه** ⇐ يُؤخذان
+  // معهما، وما في الملفّ أولى — ⛔ ~~يُمحَيان بلا كلمة~~ (مراجعةُ إصلاح الاستيراد). واستعادةُ اللقطة على الفشل تُرجع الحالَ كما كانت
+  const fromSnap = splitAzSecrets(snapshot).secrets;
+  const secrets = azKeysMerge(fromFile, fromSnap);
   try {
     await chrome.storage.sync.clear();
-    await chrome.storage.sync.set(parsed.data);
+    await chrome.storage.sync.set(toSync);
   } catch (err) {
     try {
       await chrome.storage.sync.clear();
@@ -1746,15 +1754,34 @@ async function importAllSettings(file) {
   // location.reload() أدناه ⇒ DOMContentLoaded ⇒ migrateAll(). فأي تغيير يُسقط
   // إعادة التحميل كان يُسقط الهجرة معه **بصمت**. الإعادة باقية أدناه، لكنها
   // صارت تجميلاً للمحرّر لا شرطاً للصحّة.
+  // والسرّان إلى local — وإن تعذّر حفظُهما **لا يُكتب ما في الملفّ في sync بديلاً**: يُقال ذلك ويُدخلهما المستخدم من النافذة
+  const keys = secrets.key || secrets.trKey
+    ? await keepAzSecrets(secrets).catch((e) => ({ ok: false, message: String(e?.message || e) }))
+    : { ok: true };
   const migrated = await migrateAll().catch(() => ({ ok: false }));
+  // ⭐ **وما كان منهما في sync ولم يُحفظ في local يعود حيث كان** — لا كشفَ جديد (كان فيه، والدبلجةُ تقرؤه احتياطاً)، ⛔ ~~ويُمحى~~
+  // (مراجعةُ إصلاح الاستيراد الثانية: متصفّحٌ لا يحصر هو ما أبقاهما في sync، فلا يحفظهما في local أيضاً). **وما في الملفّ لا يُكتب
+  // في sync أبداً.** ويعود بعد الهجرة لا قبلها: فلا تحاول نقلَهما ثانيةً في هذا الاستيراد وهي تفشل للسبب نفسِه
+  const restored = !keys.ok && (fromSnap.key || fromSnap.trKey) ? await restoreSyncAzSecrets(fromSnap).catch(() => ({ ok: false })) : { ok: false };
+  // ومتصفّحٌ لا يحصر يرفض الإدخالَ من النافذة أيضاً حتى يُحدَّث ⇐ يُقال ذلك لا «أدخلهما» وحدَها، ⛔ ~~و«حدّث كروم» مرّتين~~
+  const unsealable = keys.reason === "unsealable";
+  const keysText = keys.ok ? "" : `لم يُحفظ مفتاحا Azure على هذا الجهاز (${unsealable ? "المتصفّح لا يتيح حصرَ تخزين الإضافة فيها" : keys.message})` +
+    (restored.ok ? "، فبقي ما كان منهما في المتزامن كما كان" : "") + ` — ${unsealable ? "حدّث كروم ثمّ أدخلهما" : "أدخلهما"} من نافذة الإضافة`;
   if (!migrated.ok) {
-    setBackupStatus("bad", migrationFailureText(migrated));
+    // ⛔ **ولا يختفي قولُ المفتاحين خلف فشل الهجرة** (مراجعةُ إصلاح الاستيراد: فشلان معاً كانا يُفقدانهما بلا كلمة)
+    setBackupStatus("bad", keysText ? `${migrationFailureText(migrated)}، و${keysText}` : migrationFailureText(migrated));
     return;
   }
 
   const tabs = await chrome.tabs.query({});
   for (const t of tabs) {
     if (t.id) chrome.tabs.sendMessage(t.id, { type: "GVZ_RELOAD" }).catch(() => {});
+  }
+
+  // ⛔ **ولا «تم» عن مفتاحين لم يُحفظا** (#57): الإعداداتُ استُوردت، والمفتاحان يُقال عنهما ما وقع — ولا إعادةَ تحميلٍ تمحو القول
+  if (keysText) {
+    setBackupStatus("bad", `استُوردت الإعدادات، و${keysText}`);
+    return;
   }
 
   setBackupStatus("ok", "تم استيراد الإعدادات. أعد تحميل الصفحة لتظهر التغييرات في المحرر");
