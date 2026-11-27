@@ -26,7 +26,8 @@ const EXPORT = slice("options.js", "const BACKUP_VERSION", "// → null when the
 const KEY = "AAAABBBBCCCCDDDD1111", TRKEY = "EEEEFFFFGGGGHHHH2222", OTHER = "ZZZZYYYYXXXXWWWW9999";
 const clone = (v) => JSON.parse(JSON.stringify(v));
 
-// قسمُ تخزين مزيّف: `mode` = "ok" · "throw" (set يرمي) · "lose" (set يقبل ولا يحفظ)
+// قسمُ تخزين مزيّف: `mode` = "ok" · "throw" (set يرمي) · "lose" (set يقبل ولا يحفظ) · "open" (لا `setAccessLevel`: متصفّحٌ لا يحصر)
+// و`setAccessLevel` يُسجَّل بترتيبه بين العمليات — #169ح: لا يُكتب سرٌّ قبل أن يُحصر `local` في الإضافة
 function makeArea(initial, mode = "ok") {
   let data = clone(initial || {});
   const log = [];
@@ -48,10 +49,12 @@ function makeArea(initial, mode = "ok") {
         if (mode === "ok") Object.assign(data, clone(obj));
         return Promise.resolve();
       },
-      remove(k) { log.push(["remove", k]); delete data[k]; return Promise.resolve(); }
+      remove(k) { log.push(["remove", k]); delete data[k]; return Promise.resolve(); },
+      ...(mode === "open" ? {} : { setAccessLevel(o) { log.push(["access", o && o.accessLevel]); return Promise.resolve(); } })
     }
   };
 }
+const firstOf = (area, op) => area.log.findIndex(([x]) => x === op);
 
 const quiet = { log() {}, warn() {}, error() {} };
 function load(sync, local, extra = "") {
@@ -95,7 +98,10 @@ const noSecretsIn = (az) => !("key" in az) && !("trKey" in az);
     for (const [name, init] of [["تخزينٌ فارغ", {}], ["دبلجةٌ بلا مفاتيح", { settings: legacySettings({}) }]]) {
       const sync = makeArea(init), local = makeArea({});
       const r = await load(sync, local).migrateAll();
-      check(`${name}: صفرُ عمليةٍ على local`, local.log.length === 0 && r.azureKeys?.migrated === 0, local.log);
+      // ⛔ ~~صفرُ عمليةٍ على local~~ — #169ح: الهجرةُ تحصر `local` في كلّ تثبيت (`setAccessLevel`)، وهي لا تقرأ بياناً ولا تكتبه ⇒
+      // **صفرُ قراءةٍ وكتابةٍ لبيانات local** هو ما يُشترط
+      const data = local.log.filter(([op]) => op !== "access");
+      check(`${name}: صفرُ قراءةٍ وكتابةٍ لبيانات local`, data.length === 0 && r.azureKeys?.migrated === 0, local.log);
     }
   }
 
@@ -179,6 +185,33 @@ const noSecretsIn = (az) => !("key" in az) && !("trKey" in az);
     const saved3 = await ctx3.saveDubPrefs(false, true);
     check("local يرفض ⇒ الحفظُ يُعلن فشله", saved3 === null && ctx3.__statuses.some(([k]) => k === "bad"), ctx3.__statuses);
     check("وsync بمفتاحه القديم كما هو", azOf(sync3).key === OTHER && sync3.sets() === 0, azOf(sync3));
+  }
+
+  console.log("\n[7] #169ح — `local` يُحصر في الإضافة قبل أن يُكتب فيه سرّ (سكربتُ المحتوى لا يقرؤه ولا يُبلَّغ بتغيّره)");
+  {
+    const sync = makeArea({ settings: legacySettings({ key: KEY, trKey: TRKEY }) }), local = makeArea({});
+    await load(sync, local).migrateAll();
+    const acc = firstOf(local, "access"), set = firstOf(local, "set");
+    check("migrateAll يحصر local (TRUSTED_CONTEXTS)", acc >= 0 && local.log[acc][1] === "TRUSTED_CONTEXTS", local.log);
+    check("⭐ والحصرُ قبل أوّل كتابةٍ للمفتاحين", acc >= 0 && set > acc, local.log);
+    const sync2 = makeArea({ settings: {} }), local2 = makeArea({});
+    await load(sync2, local2).migrateAll();
+    check("ويُحصر في كلّ تثبيتٍ وتحديث ولو بلا مفتاح (مفتاحٌ حُفظ قبل الحصر يُحصر)", firstOf(local2, "access") >= 0 && local2.sets() === 0, local2.log);
+    // متصفّحٌ لا يحصر: لا يُكتب السرّ، ويبقى حيث كان، ويُقال السبب
+    const sync3 = makeArea({ settings: legacySettings({ key: KEY, trKey: TRKEY }) }), local3 = makeArea({}, "open");
+    const ctx3 = load(sync3, local3);
+    const w = await ctx3.writeAzKeys({ key: KEY, trKey: TRKEY });
+    check("⛔ بلا حصر ⇐ writeAzKeys يرفض ويُسمّي السبب ولا يكتب", w && w.ok === false && /كروم|حصر/.test(w.message || "") && local3.sets() === 0, { w, log: local3.log });
+    const r3 = await ctx3.migrateAll();
+    check("⛔ والهجرةُ بلا حصر لا تنقل (azureKeys.ok=false) والمفتاحان في sync كما كانا — لا يُفقد مفتاح",
+      r3.azureKeys && r3.azureKeys.ok === false && azOf(sync3).key === KEY && local3.sets() === 0, { r: r3.azureKeys, az: azOf(sync3) });
+    // ⭐ مراجعةُ #169ح الثانية: **والحصرُ يُطلب لسرٍّ لا لفراغ** — البوب-أب يكتب المفتاحين مع كلّ حفظٍ للدبلجة، فمتصفّحٌ لا يحصر
+    // كان يرفض حفظَ الحجم لمن لا مفتاحَ له ⇒ مفتاحان فارغان يُكتبان، **ومفتاحٌ واحدٌ يكفي لرفضه** (لا يُخفَّف الرفضُ للسرّ)
+    const local4 = makeArea({}, "open"), ctx4 = load(makeArea({ settings: {} }), local4);
+    const e4 = await ctx4.writeAzKeys({ key: "", trKey: "" });
+    check("⭐ بلا حصر ومفتاحان فارغان ⇐ يُكتبان (حفظُ الدبلجة لا يُرفض لمن لا مفتاحَ له)", e4 && e4.ok === true && local4.sets() === 1, { e4, log: local4.log });
+    const s4 = local4.sets(), t4 = await ctx4.writeAzKeys({ key: "", trKey: TRKEY });
+    check("⛔ وبلا حصر ومفتاحُ المترجم وحدَه ⇐ يُرفض ولا يُكتب", t4 && t4.ok === false && local4.sets() === s4, { t4, log: local4.log });
   }
 
   console.log(`\n${fail === 0 ? "✅" : "❌"} نجح ${pass} / فشل ${fail}\n`);

@@ -14,6 +14,10 @@ const vm = require("vm");
 
 const SRC = fs.readFileSync("content.js", "utf8");
 const MAIN = fs.readFileSync("yt_dub_main.js", "utf8");
+// #169ح — طلبا Azure من عامل خدمة الإضافة: `storage.js` و`azure_sw.js` الحقيقيّان في سياقٍ ثالث (لا نسخةَ منهما هنا)
+const STORAGE_SRC = fs.readFileSync("storage.js", "utf8");
+const PROXY_SRC = fs.existsSync("azure_sw.js") ? fs.readFileSync("azure_sw.js", "utf8") : "";
+const crypto = require("crypto");
 const b0 = SRC.indexOf("// ── #168 — الدبلجة العربية"), b1 = SRC.indexOf("\nchrome.runtime.onMessage.addListener");
 const BLOCK = b0 > 0 && b1 > b0 ? SRC.slice(b0, b1) : "";
 
@@ -230,7 +234,15 @@ function makeEnv(opts) {
   const azReqs = [], trReqs = [], blobText = new Map(), revoked = new Set();
   let blobN = 0;
   class TURL extends URL {}
-  TURL.createObjectURL = (b) => { const u = "blob:fake/" + (++blobN); blobText.set(u, { text: b.text, dur: b.size / 6000, voice: b.voice, real: b.real || 1 }); return u; };
+  // #169ح — الصوتُ يعبر عاملَ الخدمة بايتاتٍ (base64) لا كائناً ⇒ **وصفُه رأسٌ في بايتاته بحجمه نفسِه** (المدّةُ من الحجم كما في Azure)،
+  // يقرؤه هذا الرابطُ و`FakeBlob.arrayBuffer` في سكربت المحتوى
+  const clipBytes = (meta, size) => { const h = Buffer.from(JSON.stringify(meta) + "\n", "utf8"), b = Buffer.alloc(Math.max(size, h.length)); h.copy(b); return b.buffer.slice(b.byteOffset, b.byteOffset + b.length); };
+  const clipMeta = (u8) => { const i = u8.indexOf(10); try { return JSON.parse(u8.toString("utf8", 0, i < 0 ? 0 : i)); } catch (e) { return {}; } };
+  class FakeBlob {
+    constructor(parts, opts) { const x = (parts || [])[0]; this._u8 = x && ArrayBuffer.isView(x) ? Buffer.from(x.buffer, x.byteOffset, x.byteLength) : Buffer.alloc(0); this.size = this._u8.length; this.type = (opts && opts.type) || ""; }
+    async arrayBuffer() { const m = clipMeta(this._u8); return { __fake: { speech: m.speech || 1, tail: m.tail || 0 } }; }
+  }
+  TURL.createObjectURL = (b) => { const u = "blob:fake/" + (++blobN), m = b && b._u8 ? clipMeta(b._u8) : (b || {}); blobText.set(u, { text: m.text, dur: b.size / 6000, voice: m.voice, real: m.real || 1 }); return u; };
   TURL.revokeObjectURL = (u) => { revoked.add(u); };
   // صوتٌ بـ12 حرفاً في الثانية بسرعته الطبيعيّة، تقصّره نسبةُ prosody — وحجمُه بـ48 kbit/s (6000 بايت في الثانية) كما يردّ Azure
   // · `azDelay` زمنُ الردّ (رقمٌ أو دالّةٌ برقم الطلب) · `blobFails` قراءةُ الجسم تفشل (مراجعة 168ح #3)
@@ -247,10 +259,12 @@ function makeEnv(opts) {
       await sleep(typeof o.azDelay === "function" ? o.azDelay(n, text) : (o.azDelay || 40));
       const mode = typeof o.azMode === "function" ? o.azMode(n, text) : (o.azMode || "ok");
       if (mode !== "ok") return { ok: false, status: Number(mode), text: async () => (o.az403Quota ? "You have reached the quota with your free-tier (F0) Speech resource" : "") };
-      if (o.blobFails && o.blobFails(n, text)) return { ok: true, status: 200, blob: async () => { throw new TypeError("network error"); } };
+      if (o.blobFails && o.blobFails(n, text)) return { ok: true, status: 200, arrayBuffer: async () => { throw new TypeError("network error"); }, blob: async () => { throw new TypeError("network error"); } };
       // `azTail`: صمتٌ في آخر المقطع كما يضيفه Azure (📐 بحثُ الجولة الثالثة: نحو 0.85 ث) — يُفكّ بـOfflineAudioContext المزيّف أدناه
       const speech = Math.max(0.6, text.length / (o.azCps || 12) / real), tail = o.azTail || 0, dur = speech + tail;
-      return { ok: true, status: 200, blob: async () => ({ size: Math.round(dur * 6000), text, voice, real, arrayBuffer: async () => ({ __fake: { speech, tail } }) }) };
+      const size = Math.round(dur * 6000);
+      return { ok: true, status: 200, arrayBuffer: async () => clipBytes({ text, voice, real, speech, tail }, size),
+               blob: async () => ({ size, text, voice, real, arrayBuffer: async () => ({ __fake: { speech, tail } }) }) };
     }
     if (/api\.cognitive\.microsofttranslator\.com\/translate/.test(url)) {
       const arr = JSON.parse(init.body);
@@ -328,13 +342,41 @@ function makeEnv(opts) {
       return Promise.resolve({ sampleRate: R, getChannelData: () => d });
     }
   }
+  // #169ح — عاملُ خدمة الإضافة: `storage.js` و`azure_sw.js` الحقيقيّان، و`fetch` فيه Azure المزيّف — والمفتاحان في local كما يحفظهما البوب-أب
+  const area = () => { let d = {}; return { dump: () => d,
+    get(arg) { const out = {}; if (arg === null) return Promise.resolve(JSON.parse(JSON.stringify(d))); if (typeof arg === "string") { if (arg in d) out[arg] = JSON.parse(JSON.stringify(d[arg])); return Promise.resolve(out); }
+      for (const [k, v] of Object.entries(arg)) out[k] = k in d ? JSON.parse(JSON.stringify(d[k])) : v; return Promise.resolve(out); },
+    set(obj) { Object.assign(d, JSON.parse(JSON.stringify(obj))); return Promise.resolve(); } }; };
+  const swLocal = area(), swSync = area(), swMsgs = [], contentFetches = [];
+  const swCtx = Object.assign({ console, TextEncoder, btoa, atob, crypto: crypto.webcrypto, AbortController, fetch: azFetch,
+    chrome: { runtime: { id: "x" }, storage: { local: swLocal, sync: swSync } } }, timers);
+  vm.createContext(swCtx);
+  vm.runInContext(STORAGE_SRC + "\n" + PROXY_SRC, swCtx);
+  // ما يفعله كرومُ بين سكربت المحتوى وعامل الخدمة: الرسالةُ تُنسخ (JSON) · والجوابُ يُنسخ · ومستمعٌ لا يُجيب ⇐ `lastError`
+  // `swMode` (#169ح — مراجعتُه): "throw" سكربتٌ يتيم يرمي عند الإرسال («Extension context invalidated») · "silent" عاملٌ يُبقي القناة
+  // ولا يُجيب أبداً · "closed" القناةُ تُغلق بلا جواب (`lastError`) — **وفي كلٍّ لا تعلق الدبلجةُ ويُصنَّف كفشل الشبكة**
+  const runtime = { id: "x", lastError: undefined,
+    sendMessage(msg, cb) {
+      if (o.swMode === "throw") throw new Error("Extension context invalidated.");
+      const m = JSON.parse(JSON.stringify(msg));
+      swMsgs.push(m);
+      if (o.swMode === "silent") return;
+      if (o.swMode === "closed") { setTimeout(() => { runtime.lastError = { message: "The message port closed before a response was received." }; try { if (cb) cb(undefined); } finally { runtime.lastError = undefined; } }, 0); return; }
+      let answered = false;
+      const reply = (r) => { if (answered) return; answered = true; setTimeout(() => { if (cb) cb(r === undefined ? undefined : JSON.parse(JSON.stringify(r))); }, 0); };
+      // المرسِلُ كما يراه عاملُ الخدمة: سكربتُ المحتوى في الإطار الأعلى لصفحة المشاهدة (شرطُ `azOnMessage`)
+      const kept = swCtx.azOnMessage(m, { id: "x", tab: { id: 1 }, frameId: 0, url: location.origin + location.pathname + location.search }, reply);
+      if (kept !== true && !answered) setTimeout(() => { runtime.lastError = { message: "The message port closed before a response was received." }; try { if (cb) cb(undefined); } finally { runtime.lastError = undefined; } }, 0);
+    } };
   // `perfN`: كم مرّةً سأل المحرّكُ الساعة — حلقةٌ لا تُعطي الصفحةَ نَفَساً تسألها ملايينَ المرّات (مراجعة 168ح #1)
   const perf = { n: 0 };
   const contentCtx = Object.assign({
     window: win, document, location, URL: TURL, URLSearchParams, JSON, Date, Math, Number, String, Array, Object, Promise, Map, Set, atob,
-    CustomEvent: FakeCustomEvent, performance: { now: () => (perf.n++, now()) }, speechSynthesis, SpeechSynthesisUtterance, fetch: azFetch, Audio: FakeAudio, AbortController,
+    CustomEvent: FakeCustomEvent, performance: { now: () => (perf.n++, now()) }, speechSynthesis, SpeechSynthesisUtterance, Audio: FakeAudio, AbortController, Blob: FakeBlob,
+    // ⛔ #169ح — سكربتُ المحتوى لا يطلب Azure بنفسه: كلُّ `fetch` منه يُرفض ويُسجَّل (فيُحمّر الحارسَ أدناه)
+    fetch: (u) => { contentFetches.push(String(u)); return Promise.reject(new TypeError("content-script fetch refused by the test (#169ح)")); },
     Translator: o.noTranslator ? undefined : { availability: async () => "available", create: async () => ({ translate: async (t) => { if (o.trDelay) await sleep(o.trDelay); return "ترجمة " + t.replace(/[^0-9]/g, ""); } }) },
-    chrome: { runtime: { id: "x" } }, OfflineAudioContext: o.azTail ? FakeOAC : undefined,
+    chrome: { runtime }, OfflineAudioContext: o.azTail ? FakeOAC : undefined,
     extensionActive: () => gate.on, isYouTubeHost: () => true, isInMiniPlayer: () => false
   }, timers);
   contentCtx.globalThis = contentCtx;
@@ -346,7 +388,20 @@ function makeEnv(opts) {
     win.addEventListener("__vz_dub_res__", on);
     win.dispatchEvent(new FakeCustomEvent("__vz_dub_req__", { detail: JSON.stringify({ id, op, args }) }));
   });
-  return { api: contentCtx.__api, ask, fetched, calls, playerReqs, local, session, STICKY, PREFS, stickyBefore, spoken, engine, video, location, win, p,
+  // #169ح — ما يفعله البوب-أب: المفتاحان يُحفظان في local، وسكربتُ المحتوى يأخذ بصمتَيهما (SHA-256 لـ«vz-az:»+المفتاح كـ`azKeyTag`)
+  // ⚠️ **وبقاعدتها كاملةً**: مفتاحٌ بغير شكل المفتاح ⇐ بصمةٌ فارغة (مراجعةُ #169ح الثانية) — **والشكلُ من المنتج نفسِه** (`AZ_KEY_SHAPE`
+  // في سياق عامل الخدمة: `const` لا يصير خاصيّةً على السياق فيُقرأ بتقييمٍ فيه)، **وتُطابَق المرآةُ بـ`azKeyTag` المنتج** في حالة
+  // «مفتاحٌ مخزَّنٌ بغير شكله» (مراجعةُ #169ح الثالثة: ⛔ ~~مرآةٌ بنسختها من القاعدة لا تحمرّ إن أُزيل الإصلاح~~)
+  const SHAPE = vm.runInContext("AZ_KEY_SHAPE", swCtx);
+  const tag = (k) => (k && SHAPE.test(k) ? crypto.createHash("sha256").update("vz-az:" + k).digest("hex").slice(0, 32) : "");
+  const withTags = (x) => {
+    if (!x || !x.az) return x;
+    swLocal.set({ dubAzKeys: { key: x.az.key || "", trKey: x.az.trKey || "" } });
+    return Object.assign({}, x, { az: Object.assign({}, x.az, { key: tag(x.az.key), trKey: tag(x.az.trKey) }) });
+  };
+  const rawApi = contentCtx.__api;
+  const api = Object.assign(Object.create(rawApi), { dubStart: (x) => rawApi.dubStart(withTags(x)), dubSetOptions: (x) => rawApi.dubSetOptions(withTags(x)) });
+  return { api, swMsgs, contentFetches, swLocal, ask, tag, swCtx, fetched, calls, playerReqs, local, session, STICKY, PREFS, stickyBefore, spoken, engine, video, location, win, p,
     document, gate, opts: o, maxOurs: () => maxOurs, clearResources: () => { resources.length = 0; }, xhrNative: () => FakeXHR.prototype.open === xhrOrig.open && FakeXHR.prototype.send === xhrOrig.send, release: () => { engine.hold = false; pump(); }, azReqs, trReqs, blobs: () => blobN, revoked, perf };
 }
 
@@ -661,6 +716,10 @@ const isPrefixOf = (said, cues) => {
     check("⭐ الطلبُ إلى منطقة المستخدم، بمفتاحه في الترويسة، وبالصوت المختار، وبلا كوكيز", /^https:\/\/uaenorth\.tts\.speech\.microsoft\.com\//.test(r0.url) && r0.key === KEY && /ar-SA-ZariyahNeural/.test(r0.body) && r0.cred === "omit", { url: r0.url, cred: r0.cred });
     check("ولا صوتَ جهازٍ يُخلط به", !e.spoken.some((x) => x.ev === "start"));
     check("⛔ والمفتاحُ لا يظهر في الحال أبداً — والحروفُ المدفوعة تُعدّ", !JSON.stringify(e.api.dubStatus()).includes(KEY) && e.api.dubStatus().azTts > 0, e.api.dubStatus().azTts);
+    // ⭐ #169ح — والطلبُ من عامل الخدمة: سكربتُ المحتوى لا يحمل المفتاح (بصمتُه وحدها) ولا يطلب Azure بنفسه (صفحةُ يوتيوب تفحص وتُبلّغ)
+    check("⭐ سكربتُ المحتوى لا يحمل المفتاح ولا يطلب Azure بنفسه — الطلبُ من عامل الخدمة بالمخزَّن",
+      !JSON.stringify((e.api.dub || {}).opts || {}).includes(KEY) && e.swMsgs.some((m) => m.type === "GVZ_AZ_TTS") && !JSON.stringify(e.swMsgs).includes(KEY) && e.contentFetches.length === 0,
+      { msgs: e.swMsgs.length, fetches: e.contentFetches.slice(0, 3) });
     await sleep(70000);                                                // دقيقةٌ وأكثر من تشغيلٍ متّصل (مسرَّعة)
     const ts = e.azReqs.map((x) => x.t);
     let worst = 0;
@@ -698,6 +757,8 @@ const isPrefixOf = (said, cues) => {
     await until(() => e.spoken.some((x) => x.ev === "start" && /^مترجَم/.test(x.text)), 30000);
     const t0 = e.trReqs[0] || {};
     check("⭐ «مترجم Azure»: دفعةُ مقاطعَ في طلبٍ واحد، بمفتاحه ومنطقته", t0.n >= 2 && t0.key === TRK && t0.region === "uaenorth", t0);
+    check("⭐ #169ح — والترجمةُ من عامل الخدمة: مفتاحُ المترجم لا يصل سكربتَ المحتوى", e.swMsgs.some((m) => m.type === "GVZ_AZ_TR") && !JSON.stringify(e.swMsgs).includes(TRK) && e.contentFetches.length === 0,
+      { msgs: e.swMsgs.length, fetches: e.contentFetches.slice(0, 3) });
     check("وما يُنطق نصُّ مترجم Azure", e.spoken.filter((x) => x.ev === "start" && !/بدأتِ/.test(x.text)).every((x) => /^مترجَم/.test(x.text)));
     e.api.dubStop("user");
   }
@@ -720,6 +781,18 @@ const isPrefixOf = (said, cues) => {
     const e = makeEnv();
     const st = await startRun(e, { source: "device", engine: "azure", az: {} });
     check("صوتُ Azure بلا مفتاح ⇐ يُرفض بسببه قبل أيّ طلب", st.state === "refused" && st.reason === "az-nokey" && e.azReqs.length === 0, st);
+  }
+  {
+    // ⭐ مراجعةُ #169ح الثانية — مفتاحٌ مخزَّنٌ بغير شكل المفتاح (نسخةٌ احتياطيّةٌ قديمة · تحريرٌ باليد): عاملُ الخدمة لا يُرسله ⇒
+    // **يُرفض قبل أيّ طلب بـ«لا مفتاح»** — ⛔ ~~بصمةٌ له فيُطلب فيُقال «مفتاح Azure مرفوض» عن مفتاحٍ لم يره Azure~~
+    const e = makeEnv();
+    // ⭐ مراجعةُ #169ح الثالثة: **ما يُعطاه المحرّكُ هنا بصمةُ المنتج نفسُها على المدخلات نفسِها** — فإزالةُ فحص الشكل من `azKeyTag` تُحمّره
+    const same = [];
+    for (const k of [KEY, "bad-key-with-dash-0123456789", ""]) same.push((await e.swCtx.azKeyTag(k)) === e.tag(k));
+    check("⭐ مرآةُ البصمة في الحزام = `azKeyTag` المنتج (مفتاحٌ سليم · بغير شكله · فارغ)", same.every(Boolean), same);
+    const st = await startRun(e, { source: "device", engine: "azure", az: { key: "bad-key-with-dash-0123456789", region: "uaenorth" } });
+    check("⭐ مفتاحٌ مخزَّنٌ بغير شكله ⇐ «az-nokey» قبل أيّ طلب — لا «مرفوض»", st.state === "refused" && st.reason === "az-nokey" && e.azReqs.length === 0 && e.swMsgs.length === 0,
+      { state: st.state, reason: st.reason, az: e.azReqs.length, sw: e.swMsgs.length });
   }
 
   // ── الجولة الثالثة (ملاحظتا المالك 2026-11-01 ومراجعة 168ح) — كلُّ سيناريو هنا رُئي أحمرَ على الكود قبلها (قرار 47) ──────────
@@ -878,6 +951,28 @@ const isPrefixOf = (said, cues) => {
     await sleep(20000);
     check("⭐ عشرون ثانيةً بلا شبكة ⇐ ثلاثةُ طلباتٍ لا مئة، ثمّ «تعذّر» ويخلفه مترجمُ كروم", e.trReqs.length <= 4 && e.api.dubStatus().trOff === "net", { n: e.trReqs.length, st: e.api.dubStatus().trOff });
     e.api.dubStop("user");
+  }
+  {
+    // ⭐ #169ح (مراجعتُه) — **القناةُ إلى عامل الخدمة تفشل بثلاث صور**: سكربتٌ يتيم يرمي عند الإرسال · عاملٌ لا يُجيب · قناةٌ تُغلق بلا
+    // جواب ⇒ **لا تعلق الدبلجةُ ولا ترمي، ويُقال «تعذّر الوصول إلى Azure» كفشل الشبكة** — وحذفُ أيٍّ من حراسات `dubAzWorker` يُحمّره
+    for (const swMode of ["throw", "silent", "closed"]) {
+      const e = makeEnv({ swMode });
+      const st = await startRun(e, { source: "device", engine: "azure", az: { key: KEY, region: "uaenorth" } });
+      await until(() => e.api.dubStatus().azWarn === "net", 40000);
+      const s1 = e.api.dubStatus();
+      check(`⭐ القناةُ «${swMode}» ⇐ الدبلجةُ تعمل و«net» — لا تعليقٌ ولا رمية`, st.state === "running" && s1.state === "running" && s1.azWarn === "net", { st: st.state, s1: { state: s1.state, azWarn: s1.azWarn, reason: s1.reason } });
+      e.api.dubStop("user");
+    }
+    for (const swMode of ["throw", "silent"]) {
+      const e = makeEnv({ swMode, noTranslator: true });
+      await startRun(e, { source: "azure", engine: "system", az: { trKey: TRK, trRegion: "uaenorth" } });
+      await until(() => e.api.dubStatus().trOff === "net", 120000);
+      // ⚠️ «tr-off» تُكتب في النبضة التالية لا في لحظة توقّف المترجم (`dubTranslateAhead` بعد تصفير `hold` في `dubTick`) ⇐ تُنتظر هي أيضاً
+      await until(() => e.api.dubStatus().hold === "tr-off", 15000);
+      const s2 = e.api.dubStatus();
+      check(`⭐ ومترجمُ Azure و«${swMode}» ⇐ ثلاثُ محاولاتٍ ثمّ «net» و«tr-off» يُقال — لا تعليقٌ ولا رمية`, s2.trOff === "net" && s2.hold === "tr-off" && s2.state === "running", { trOff: s2.trOff, hold: s2.hold, state: s2.state });
+      e.api.dubStop("user");
+    }
   }
   {
     // #11 (ب) — مترجمُ Azure يُرفض ولا مترجمَ كروم: يُقال «لا مترجم» — ⛔ ~~«بمترجم كروم» وهو غيرُ موجود~~

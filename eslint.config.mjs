@@ -21,7 +21,7 @@
 // **ومكتوبٌ بسببه:** عوالمُ كونسول المطوّر وحدها — **لا مجموعةَ قياسية لها**،
 // وتخصّ مِجَسّات اللصق التي تُلصق في أدوات المتصفّح.
 import globals from "globals";
-import { sharedGlobalsFor, allPageFiles, PROVIDERS, CONSUMERS } from "./tools/eslint-globals.mjs";
+import { sharedGlobalsFor, allPageFiles, swOnlyScripts, PROVIDERS, CONSUMERS } from "./tools/eslint-globals.mjs";
 
 // ⚠️ **مكتوبٌ بسببه، ولا مجموعةَ قياسية له:** كونسول المطوّر يحقن هذي في الصفحة
 // عند اللصق — ولا تُوجد في `globals.browser` لأنها ليست من المنصّة.
@@ -44,7 +44,8 @@ export default [
   // في `globals.browser` لأنه من عوالم `serviceworker`. **وهذا نقصُ تهيئةٍ لا
   // عطب** — وقد أُعلن قبل أن يُسدّ (شرط المالك: يُقرأ الأحمرُ ويُصنَّف قبل أن
   // يُسكت أيٌّ منه).
-  { files: ["background.js"],
+  // ⭐ **ومعه ما يستورده وحدَه** (`azure_sw.js` — #169ح): مُشتقٌّ من `importScripts` في نصّه لا مكتوب
+  { files: swOnlyScripts(),
     languageOptions: { globals: { ...globals.serviceworker } } },
   // منتَجٌ يُشحن ولا صفحةَ له: سكربت المحتوى والعالم الرئيسيّ
   { files: ["content.js", "yt_quality_main.js", "yt_dub_main.js"],

@@ -141,15 +141,22 @@ const check = (name, cond, extra) => {
 };
 
 (async () => {
-  console.log("\n[0] background.js — مستمع واحد ولا شيء سوى الهجرة");
+  console.log("\n[0] background.js — مستمعان بعينهما: الهجرة · ووسيطُ Azure (#169ح)، ولا شيءَ غيرُهما");
   {
     check("الملف موجود", fs.existsSync("background.js"));
     check("يحمّل storage.js بـ importScripts", /importScripts\(\s*["']storage\.js["']\s*\)/.test(SW_CODE));
 
+    // ⛔ ~~مستمعٌ واحد فقط~~ — #169ح (أمرُ المالك 2026-11-27): **مستمعان بعينهما ولا ثالث** — الهجرةُ · ووسيطُ Azure
+    // (صفحةُ يوتيوب تفحص كلَّ طلبٍ يخرج منها وتُبلّغ عنه، وعاملُ الخدمة ليس الصفحة — `tools/bench-azure-fetch.mjs`)
     const listeners = SW_CODE.match(/addListener\(/g) || [];
-    check("مستمع واحد فقط في الملف كله", listeners.length === 1, listeners.length);
-    check("والمستمع هو chrome.runtime.onInstalled",
+    check("مستمعان فقط في الملف كله: الهجرةُ ووسيطُ Azure", listeners.length === 2, listeners.length);
+    check("والأوّلُ chrome.runtime.onInstalled",
       /chrome\.runtime\.onInstalled\.addListener/.test(SW_CODE));
+    check("والثاني chrome.runtime.onMessage بوسيط Azure وحدَه",
+      /chrome\.runtime\.onMessage\.addListener\(azOnMessage\)/.test(SW_CODE));
+    check("ويحمّل azure_sw.js بـ importScripts بعد storage.js",
+      /importScripts\(\s*["']azure_sw\.js["']\s*\)/.test(SW_CODE) &&
+      SW_CODE.indexOf("importScripts(\"storage.js\")") < SW_CODE.indexOf("importScripts(\"azure_sw.js\")"));
 
     // القرار 10: لا نقل أي منطق قائم، ولا نسخة ثانية من الهجرة.
     for (const fn of ["migrateSiteProfiles", "migrateZoneActionsInto", "parseRuntimeAction",
@@ -190,6 +197,25 @@ const check = (name, cond, extra) => {
     console.log("\n⛔ لا background.js — تُتخطّى الفحوص السلوكية");
     console.log(`\n❌ نجح ${pass} / فشل ${fail}\n`);
     process.exit(1);
+  }
+
+  console.log("\n[0d] المستمعُ الثاني لا يُجيب إلا رسالتيه (#169ح) — فلا يصير عاملُ الخدمة مستقبلاً عامّاً");
+  {
+    const s = makeStore({});
+    const sw = loadServiceWorker(s);
+    check("azOnMessage معرَّفٌ في سياق عامل الخدمة (من azure_sw.js)", typeof sw.ctx.azOnMessage === "function");
+    if (typeof sw.ctx.azOnMessage === "function") {
+      for (const type of ["GVZ_STATUS", "GVZ_DUB_START", "RELOAD_ZONE_SETTINGS", undefined]) {
+        let replied = false;
+        const kept = sw.ctx.azOnMessage(type ? { type } : null, { id: "x", tab: { id: 1 } }, () => { replied = true; });
+        check(`رسالةُ «${type || "فارغة"}» ⇐ لا جوابَ ولا قناةٌ مفتوحة`, kept === false && !replied, { kept, replied });
+      }
+    }
+    check("ولا قراءةَ تخزينٍ عند التحميل (الوسيطُ لا يعمل إلا برسالة)", s.log.length === 0, s.log);
+    // ⭐ العدُّ في `background.js` وحدَه لا يرى مستمعاً يُسجَّل في ملفٍّ يحمّله (`storage.js` · `azure_sw.js`) — **فيُعدّ ما سُجّل فعلاً
+    // حين حُمّلت الملفّاتُ كلُّها كما يحمّلها كروم**، لا ما كُتب في ملفٍّ واحد (مراجعةُ #169ح)
+    check("⭐ ما سُجّل عند التحميل في ملفّات عامل الخدمة كلِّها: onInstalled ثمّ onMessage — ولا ثالث",
+      JSON.stringify(sw.anyListener) === JSON.stringify(["runtime.onInstalled", "runtime.onMessage"]), sw.anyListener);
   }
 
   console.log("\n[1] تثبيت جديد — تخزين فارغ ⇒ صفر كتابة");

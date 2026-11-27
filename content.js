@@ -5782,7 +5782,37 @@ function dubClipDrop(run, s) {
   if (c) c.p.then((r) => { if (r && r.ok) dubBlobFree(run, r.url); });
 }
 
-// طلبُ صوت Azure لمقطع — **بحدّ الصفحة**، **والمفتاحُ ترويسةٌ لا يُطبع ولا يُعاد في الحال أبداً**.
+// ── #169ح — طلبا Azure يمرّان بعامل خدمة الإضافة (`azure_sw.js`) لا بصفحة يوتيوب ──────────────────────────────────────────
+// 📐 **والسببُ مقيس** (`tools/bench-azure-fetch.mjs`، 2026-11-27): صفحةُ يوتيوب ترسل `connection-allowlist-report-only`، **وكرومُ
+// يفحص بها كلَّ طلبٍ يخرج من المستند ومنه طلبُ سكربت المحتوى** — فيطبع «Unsafe attempt to load URL …» (رآه المالك هنا) **ويضع
+// تقريراً بعنوان Azure كاملاً لنقطة تبليغ يوتيوب**؛ وصيغتُها المُلزِمة تمنعه. **وعاملُ الخدمة ليس المستند.** ⇒ وسكربتُ المحتوى لا
+// يحمل المفتاحين أصلاً: `run.opts.az.key`/`trKey` **بصمتاهما** (البوب-أب · `azKeyTag`)، والمفتاحُ يقرؤه عاملُ الخدمة من التخزين.
+// ⭐ **يُحلّ بنتيجةٍ دائماً ولا يرمي**: عاملٌ لا يُجيب ⇐ مهلةٌ فوق مهلته · **وسكربتٌ يتيم بعد إعادة تحميل الإضافة** يرمي عند
+// `sendMessage` («Extension context invalidated») ⇐ `status: 0` — فيُصنَّف كما كان يُصنَّف فشلُ الشبكة
+function dubAzWorker(msg, ms) {
+  return new Promise((resolve) => {
+    let t = 0;
+    const done = (r) => { clearTimeout(t); resolve(r); };
+    t = setTimeout(() => done({ ok: false, status: 0, err: "AbortError" }), ms + 2000);
+    try {
+      chrome.runtime.sendMessage(Object.assign({ timeout: ms }, msg), (r) => {
+        // يُقرأ `lastError` دائماً: خطأٌ لم يُقرأ يُطبع «Unchecked runtime.lastError» في أخطاء الإضافة
+        const err = chrome.runtime.lastError;
+        done(err || !r ? { ok: false, status: 0, err: "noreply" } : r);
+      });
+    } catch (e) { done({ ok: false, status: 0, err: String(e?.name || e) }); }
+  });
+}
+
+// صوتُ المقطع كما عاد من عامل الخدمة (base64) ⇐ Blob — فما بعده كما كان (المدّةُ من الحجم · فكُّ الترميز · الرابط)
+function dubB64Blob(b64, type) {
+  const s = atob(typeof b64 === "string" ? b64 : "");
+  const u8 = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) u8[i] = s.charCodeAt(i);
+  return new Blob([u8], { type });
+}
+
+// طلبُ صوت Azure لمقطع — **بحدّ الصفحة** (والطلبُ نفسُه من عامل الخدمة)، **والمفتاحُ لا يصل هنا ولا يُطبع ولا يُعاد في الحال أبداً**.
 // ⭐ **يُحلّ بنتيجةٍ دائماً** — ⛔ ~~قراءةُ الجسم إن فشلت تُفلت~~ فتُعلِّق مقطعاً ثلاثين ثانية أو ترفض التشغيلةَ «عطباً داخليّاً»
 // (مراجعة 168ح #3) — **ومدّةُ الصوت من حجمه** (48 kbit/s ثابتة) فتُعرف قبل تشغيله، **والحروفُ المدفوعة تُعدّ بعد النجاح وحدَه**
 function dubAzFetch(run, text, real) {
@@ -5790,19 +5820,13 @@ function dubAzFetch(run, text, real) {
   if (!dubAzCan(t0)) return Promise.resolve({ ok: false, status: "rate-local" });
   dubAzGate.log.push(t0);
   const ssml = dubSsml(text, az.voice, real);
-  const ac = new AbortController(), timer = setTimeout(() => ac.abort(), DUB_AZ_TIMEOUT_MS);
-  return fetch("https://" + az.region + ".tts.speech.microsoft.com/cognitiveservices/v1", {
-    method: "POST", signal: ac.signal, credentials: "omit", cache: "no-store",
-    headers: { "Ocp-Apim-Subscription-Key": az.key, "Content-Type": "application/ssml+xml", "X-Microsoft-OutputFormat": DUB_AZ_FORMAT },
-    body: ssml })
+  return dubAzWorker({ type: "GVZ_AZ_TTS", region: az.region, ssml, format: DUB_AZ_FORMAT }, DUB_AZ_TIMEOUT_MS)
     .then(async (r) => {
       if (!r.ok) {
-        // 📄 403 قد يكون نفادَ حصّة F0 الشهريّة لا مفتاحاً مرفوضاً — نصُّ الردّ يقوله (بحثُ الجولة الثالثة)
-        let t = "";
-        if (r.status === 403) { try { t = await r.text(); } catch { t = ""; } }
-        return { ok: false, status: /quota/i.test(t) ? "quota" : r.status };
+        // 📄 403 قد يكون نفادَ حصّة F0 الشهريّة لا مفتاحاً مرفوضاً — نصُّ الردّ يقوله (بحثُ الجولة الثالثة)، وعاملُ الخدمة قرأه
+        return { ok: false, status: r.status === 403 && r.quota ? "quota" : r.status, err: r.err };
       }
-      const blob = await r.blob();
+      const blob = dubB64Blob(r.b64, "audio/mpeg");
       if (!blob.size) return { ok: false, status: 204 };
       dubAzGate.n429 = 0;
       run.azTts += dubAzBill(ssml);                              // مدفوعٌ وإن لم يُشغَّل
@@ -5817,15 +5841,15 @@ function dubAzFetch(run, text, real) {
     .catch((e) => ({ ok: false, status: 0, err: String(e?.name || e) }))
     // ⭐ الرفضُ يُصنَّف **لحظةَ يصل** — ⛔ ~~حين تُشغَّل جملتُه~~: 429 على طلبٍ مسبق كان يترك بوّابةَ الصفحة مفتوحةً فيصطدم بها طلبٌ آخر
     // وتُنطق جملتان بصوت الماك (حَكَمُ الجولة P1، مقيس)
-    .then((res) => { if (!res.ok) dubAzFail(run, res); return res; })
-    .finally(() => clearTimeout(timer));
+    .then((res) => { if (!res.ok) dubAzFail(run, res); return res; });
 }
 
 // فشلُ Azure: مفتاحٌ مرفوض ⇐ صوتُ الجهاز بقيّةَ التشغيلة · 429 ⇐ دقيقةٌ بصوت الجهاز بلا طلب **على الصفحة كلِّها** ·
 // وتعذّرُ الاتصال يُقال — ⛔ ~~ويبقى مقولاً بقيّةَ التشغيلة~~: يُمحى بأوّل مقطعٍ يُسمع، و«الحدّ» يُقرأ حيّاً (مراجعة 168ح #5 · #14)
+// · #169ح: «nokey» — عاملُ الخدمة لم يجد في التخزين مفتاحاً وبصمتُه هنا قائمة (أُزيل أثناء الدبلجة) ⇐ كمفتاحٍ مرفوض
 function dubAzFail(run, res) {
   const st = res && res.status;
-  if (st === 401 || st === 403) run.azOff = "key";
+  if (st === 401 || st === 403 || st === "nokey") run.azOff = "key";
   else if (st === "quota") run.azOff = "quota";                  // حصّةُ الشهر نفدت: صوتُ الجهاز حتى الشهر التالي، ويُقال بسببه
   else if (st === 429) {
     dubAzGate.n429++;
@@ -6034,32 +6058,28 @@ function dubAzTranslateAhead(run) {
   if (!need) return;
   const batch = [];
   for (let i = run.idx; i < run.sents.length && batch.length < DUB_AZ_TR_BATCH; i++) { const s = run.sents[i]; if (s.ar == null && !s.trq) batch.push(s); }
-  const az = run.opts.az, ac = new AbortController(), timer = setTimeout(() => ac.abort(), DUB_TR_TIMEOUT_MS);
+  const az = run.opts.az;
   run.trBusy = true;
   for (const s of batch) s.trq = true;
-  fetch("https://api.cognitive.microsofttranslator.com/translate?api-version=3.0&from=en&to=ar", {
-    method: "POST", signal: ac.signal, credentials: "omit", cache: "no-store",
-    headers: { "Ocp-Apim-Subscription-Key": az.trKey, "Ocp-Apim-Subscription-Region": az.trRegion, "Content-Type": "application/json" },
-    body: JSON.stringify(batch.map((s) => ({ Text: s.text }))) })
-    .then(async (r) => {
+  // #169ح — الطلبُ من عامل الخدمة بمفتاح المترجم المخزَّن (`azure_sw.js`)، ويعود نصٌّ لكلّ مقطعٍ بترتيبه أو null
+  dubAzWorker({ type: "GVZ_AZ_TR", trRegion: az.trRegion, texts: batch.map((s) => s.text) }, DUB_TR_TIMEOUT_MS)
+    .then((r) => {
       if (!r.ok) return r.status;
-      let j = null;
-      try { j = await r.json(); } catch { j = null; }
-      if (!Array.isArray(j)) return "json";
-      batch.forEach((s, k) => { const t = j[k] && j[k].translations && j[k].translations[0]; s.ar = t && typeof t.text === "string" ? t.text.trim() : ""; });
+      if (!Array.isArray(r.ar)) return "json";
+      batch.forEach((s, k) => { const t = r.ar[k]; s.ar = typeof t === "string" ? t.trim() : ""; });
       run.azTr += batch.reduce((n, s) => n + s.text.length, 0);
       return 200;
     })
     .catch(() => 0)
     .then((st) => {
       if (st === 200) { run.trFails = 0; return; }
-      if (st === 401 || st === 403) { run.trOff = "key"; return; }
+      if (st === 401 || st === 403 || st === "nokey") { run.trOff = "key"; return; }
       if (st === 429) { run.trOff = "rate"; return; }
       run.trFails++;
       run.trUntil = performance.now() + Math.min(30000, 1000 * Math.pow(2, run.trFails));
       if (run.trFails >= DUB_TR_FAILS) run.trOff = "net";
     })
-    .finally(() => { clearTimeout(timer); for (const s of batch) s.trq = false; run.trBusy = false; });
+    .finally(() => { for (const s of batch) s.trq = false; run.trBusy = false; });
 }
 
 // سطرٌ نهائيٌّ لم يُنطق يصير «المنتظر» — والأحدثُ يغلب ما لم يأتِ دوره (يُعدّ متخطّى). ⛔ ~~الجولة الثالثة: يُضمّ إليه~~ — **سُحب

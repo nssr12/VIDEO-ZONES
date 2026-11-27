@@ -641,9 +641,30 @@ async function readAzKeys() {
   return { key: typeof v.key === "string" ? v.key : "", trKey: typeof v.trKey === "string" ? v.trKey : "" };
 }
 
+// #169ح — **و`local` للإضافة وحدها:** سكربتُ المحتوى (في كلّ صفحةٍ وكلّ إطار) لا يقرؤه ولا يُبلَّغ بتغيّره.
+// 📐 **قِيس في كروم 158 قبل البناء** (مراجعةُ #169ح، والمراجعُ ظنّه لا يعمل إلا لـ`session`): **قبله** يقرأ سكربتُ المحتوى المفتاحَ
+// بـ`local.get` **ويستلم `onChanged` بقيمته الجديدة في كلّ حفظ** · **وبعده** «Access to storage is not allowed from this context» ولا
+// `onChanged` · **ويبقى بعد إعادة تحميل الإضافة وبعد إعادة تشغيل المتصفّح** · و`storage.sync` لسكربت المحتوى كما كان (لا يقرأ `local` أصلاً).
+async function azLocalTrusted() {
+  const L = chrome.storage && chrome.storage.local;
+  if (!L || typeof L.setAccessLevel !== "function") return { ok: false, message: "المتصفّح لا يتيح حصرَ تخزين الإضافة فيها — حدّث كروم" };
+  try {
+    await L.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, message: String(err?.message || err || "تعذّر حصرُ تخزين الإضافة فيها") };
+  }
+}
+
 // **الكتابةُ تُقرأ نتيجتُها** — فلا يُحذف من sync ما لم يثبت في local
+// ⛔ **ولا يُكتب سرٌّ في `local` قبل أن يُحصر في الإضافة** (`azLocalTrusted`) — وإن لم يُحصر فلا كتابة، ويُقال السبب
+// ⚠️ **والحصرُ يُطلب لسرٍّ لا لفراغ** (مراجعةُ #169ح الثانية): البوب-أب يكتب المفتاحين مع كلّ حفظٍ للدبلجة، **فكرومٌ بلا
+// `setAccessLevel` (أقدمُ من 102) كان يرفض حفظَ الحجم والسرعة لمن لا مفتاحَ له أصلاً.** ⇒ يُحاوَل الحصرُ دائماً، **ويُرفض
+// الحفظُ لفشله إن كان في الكتابة مفتاح** — ومفتاحان فارغان لا سرَّ فيهما يُحمى
 async function writeAzKeys(keys) {
   const want = { key: String(keys.key || ""), trKey: String(keys.trKey || "") };
+  const sealed = await azLocalTrusted();
+  if (!sealed.ok && (want.key || want.trKey)) return { ok: false, message: sealed.message };
   try {
     await chrome.storage.local.set({ [AZ_LOCAL_KEY]: want });
     const back = await readAzKeys();
@@ -652,6 +673,35 @@ async function writeAzKeys(keys) {
   } catch (err) {
     return { ok: false, message: String(err?.message || err || "تعذّر حفظ المفتاحين على هذا الجهاز") };
   }
+}
+
+// **قاعدةٌ واحدة لمن يقرأ المفتاحين** (البوب-أب وعاملُ الخدمة — #169ح): ما في local يغلب إن لم يكن فارغاً، وما بقي في sync من
+// نسخةٍ أقدم احتياطٌ حتى يُنقل — ⛔ **لا نسختان من القاعدة تتباعدان**
+function azKeysMerge(local, legacy) {
+  const l = legacy || {}, str = (x) => (typeof x === "string" ? x : "");
+  return { key: local.key || str(l.key), trKey: local.trKey || str(l.trKey) };
+}
+
+// المفتاحان الآن لمن يرسل الطلب (عاملُ الخدمة · `azure_sw.js`) — قراءةُ sync لا تقع إلا إن نقص local
+async function azKeysNow() {
+  const local = await readAzKeys();
+  if (local.key && local.trKey) return local;
+  const s = (await chrome.storage.sync.get({ settings: {} })).settings || {};
+  return azKeysMerge(local, s.dub && s.dub.azure);
+}
+
+// شكلُ مفتاح Azure — **موضعٌ واحدٌ لعامل الخدمة وللبصمة** (`azure_sw.js` لا يُرسل غيرَه · `azKeyTag` لا يبصم غيرَه)، وهو شكلُ
+// `DUB_AZ_KEY` في البوب-أب الذي يتحقّق به قبل الحفظ (`tools/test-dub-core.js` يحرس تطابقَهما)
+const AZ_KEY_SHAPE = /^[A-Za-z0-9]{16,128}$/;
+
+// #169ح — **بصمةُ المفتاح لسكربت المحتوى بدل المفتاح:** يعرف بها «أفيه مفتاح؟» و«أتغيّر؟» ولا يعرفه — SHA-256 لـ«vz-az:»+المفتاح،
+// أوّلُ 32 حرفاً بالنظام الستّ عشريّ (تمرّ بتحقّق المحرّك `^[A-Za-z0-9]{16,128}$`). ومفتاحٌ فارغ ⇐ بصمةٌ فارغة
+// ⭐ **ومفتاحٌ بغير شكل المفتاح ⇐ بصمةٌ فارغةٌ أيضاً** (مراجعةُ #169ح الثانية): عاملُ الخدمة لا يُرسله، فبصمةٌ له كانت تقول للمحرّك
+// «فيه مفتاح» فيُقال «مفتاح Azure مرفوض» عن مفتاحٍ لم يره Azure — ⛔ ~~بدل «لا مفتاحَ صالح» قبل أيّ طلب~~ كما كان قبل البصمة
+async function azKeyTag(key) {
+  if (!key || !AZ_KEY_SHAPE.test(String(key))) return "";
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("vz-az:" + key));
+  return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, "0")).join("").slice(0, 32);
 }
 
 // ملفُّ النسخة الاحتياطية: **نسخةٌ بلا السرَّين** — ولو بقيا في sync لأن الهجرة لم تقع بعد. والأصلُ لا يُمسّ
@@ -684,6 +734,9 @@ async function migrateAzureKeys(pre) {
 // يفتح صفحة الإعدادات قط (البند #26)، وتستدعيه صفحة الإعدادات أيضاً — وأيّهما
 // جاء ثانياً وجد العمل منتهياً فلم يكتب شيئاً.
 async function migrateAll() {
+  // #169ح — مفتاحان حُفظا في `local` قبل حصره (نسخةٌ سبقت هذا) يُحصران عند كلّ تثبيتٍ وتحديث، ولو لم يُكتب جديد.
+  // ليس جزءاً من الهجرة (لا يُكتب ولا يُقرأ شيء)، **وفشلُه لا يُفشلها**: `writeAzKeys` يمنع الكتابةَ نفسَها بلا حصر
+  await azLocalTrusted();
   const profiles = await migrateSiteProfiles();
   // ⭐ **#107 — قراءةٌ واحدة تخدم جزأي `settings`، ولا تنمو بعدد الأجزاء.**
   // **الحارس قاسها** (`test-sw-migration`: «قراءتان فقط») **فأمسك النموّ في

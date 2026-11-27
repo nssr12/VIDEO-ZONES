@@ -58,7 +58,22 @@ export function pageScripts(html) {
 // ⇒ ⭐ **وعلاجٌ يُسكت الحارسَ عن الصنف الذي بُني له أسوأ من غيابه** (شرطُ قبول
 // التبنّي كلِّه). **والصدقُ عن آليّةٍ لا يُغني عن العمى عن عطب.**
 export const PROVIDERS = ["storage.js", "settings-ui.js"];
-export const CONSUMERS = ["options.js", "popup.js", "background.js"];
+export const CONSUMERS = ["options.js", "popup.js", "background.js", "azure_sw.js"];
+
+// سكربتاتُ عامل الخدمة **بترتيب `importScripts`** — تُقرأ من نصّ `background.js` لا تُكتب، **وكلُّ نداءٍ بملفّاته كلِّها**
+// (⛔ ~~النمطُ القديم أخذ أوّلَ ملفٍّ في كلّ نداء~~ — فنداءٌ بملفّين كان يُسقط ثانيَهما صامتاً)
+export function swScripts() {
+  const src = fs.readFileSync(path.join(ROOT, "background.js"), "utf8");
+  return [...src.matchAll(/importScripts\(([^)]*)\)/g)]
+    .flatMap((m) => [...m[1].matchAll(/["']([^"']+)["']/g)].map((x) => x[1]));
+}
+
+// وما لا تستعمله صفحةٌ منها (`azure_sw.js`) — يأخذ عوالمَ عامل الخدمة وحدَه؛ و`storage.js` صفحةٌ أيضاً فيبقى بعوالم المتصفّح
+export function swOnlyScripts() {
+  const pages = new Set();
+  for (const html of ["options.html", "popup.html"]) { try { for (const f of pageScripts(html)) pages.add(f); } catch {} }
+  return ["background.js", ...swScripts().filter((f) => !pages.has(f))];
+}
 
 // ⭐ **الأسماءُ المشترَكة: ما يُعلنه المُقدِّمون في صفحة المستهلك** — اتّجاهٌ واحد
 export function sharedGlobalsFor(rel) {
@@ -74,11 +89,13 @@ export function sharedGlobalsFor(rel) {
       try { for (const n of topLevelDeclarations(path.join(ROOT, sib))) g[n] = "readonly"; } catch {}
     }
   }
-  // و`background.js` يجلب بـ`importScripts` — يُقرأ من نصّه لا يُفترض
-  if (rel === "background.js") {
-    const src = fs.readFileSync(path.join(ROOT, "background.js"), "utf8");
-    for (const m of src.matchAll(/importScripts\(\s*["']([^"']+)["']/g)) {
-      try { for (const n of topLevelDeclarations(path.join(ROOT, m[1]))) g[n] = "readonly"; } catch {}
+  // و`background.js` يجلب بـ`importScripts` — يُقرأ من نصّه لا يُفترض. **وفي عامل الخدمة اتّجاهٌ واحد أيضاً:** كلُّ ملفٍّ مُستورَد
+  // يرى ما استُورد **قبله** (`azure_sw.js` يرى `storage.js`)، و`background.js` يرى الكلّ (#169ح)
+  const sw = swScripts();
+  if (rel === "background.js" || sw.includes(rel)) {
+    const upto = rel === "background.js" ? sw.length : sw.indexOf(rel);
+    for (const f of sw.slice(0, upto)) {
+      try { for (const n of topLevelDeclarations(path.join(ROOT, f))) g[n] = "readonly"; } catch {}
     }
   }
   return g;
@@ -86,7 +103,7 @@ export function sharedGlobalsFor(rel) {
 
 // كلُّ ملفّاتنا الكلاسيكية التي لها صفحة — يُشتقّ الاتّحاد للتقرير والحرّاس
 export function allPageFiles() {
-  const s = new Set(["background.js"]);
+  const s = new Set(["background.js", ...swScripts()]);
   for (const html of ["options.html", "popup.html"]) {
     try { for (const f of pageScripts(html)) s.add(f); } catch {}
   }

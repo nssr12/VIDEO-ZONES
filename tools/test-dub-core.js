@@ -409,12 +409,20 @@ vm.runInContext(CONSTS.map((n) => `var ${n} = ${constOf(n)};`).join("\n") + "\n"
     check("[٨] وعالمُ الصفحة يُعيد المفاتيحَ إن أُغلق التبويبُ والعرضُ قائم (مراجعة 2 #1)", /addEventListener\("pagehide"/.test(MAIN));
     // 168ح — المفتاحُ ترويسةٌ إلى مضيفَي Azure وحدَهما، بلا كوكيز، ولا يُطبع
     const block = SRC.slice(SRC.indexOf("// ── #168 — الدبلجة العربية"), SRC.indexOf("\nchrome.runtime.onMessage.addListener"));
-    const calls = block.match(/\bfetch\([^,]*/g) || [];
-    const OKF = ['fetch("https://" + az.region + ".tts.speech.microsoft.com/cognitiveservices/v1"',
+    // ⛔ ~~طلبا Azure في كتلة الدبلجة~~ — #169ح: صفحةُ يوتيوب تفحص كلَّ طلبٍ يخرج من مستندها وتُبلّغ عنه (📐 bench-azure-fetch) ⇒
+    // **الكتلةُ لا تطلب شيئاً بنفسها**، والطلبان في `azure_sw.js` (عاملُ الخدمة) بمضيفيهما وبلا كوكيز
+    // ⚠️ **الكودُ بلا تعليقات قبل العدّ**: تعليقٌ يذكر `fetch(` ليس نداءً (أوّلُ عدٍّ وجد ثلاثةً، ثالثُها شرحُ التسمية — قرار 93)
+    const PROXY = (fs.existsSync("azure_sw.js") ? fs.readFileSync("azure_sw.js", "utf8") : "")
+      .replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\/[^\n]*/g, "$1");
+    const calls = PROXY.match(/\bfetch\([^,]*/g) || [];
+    const OKF = ['fetch("https://" + region + ".tts.speech.microsoft.com/cognitiveservices/v1"',
       'fetch("https://api.cognitive.microsofttranslator.com/translate?api-version=3.0&from=en&to=ar"'];
-    check("[٨] ⛔ طلباتُ الدبلجة إلى مضيفَي Azure وحدَهما (الكلامُ بمنطقته المتحقَّقة · المترجم)", calls.length === 2 && calls.every((c) => OKF.includes(c)), calls);
-    check("[٨] ⛔ وطلباتُ Azure بلا كوكيز (credentials: \"omit\")", (block.match(/credentials: "omit"/g) || []).length === 2);
+    check("[٨] ⛔ كتلةُ الدبلجة لا تطلب شيئاً بنفسها (#169ح)", !/\bfetch\(|XMLHttpRequest|Ocp-Apim/.test(block), (block.match(/\bfetch\([^,]*/g) || []));
+    check("[٨] ⛔ وطلبا Azure في عامل الخدمة إلى مضيفيه وحدَهما (الكلامُ بمنطقته المتحقَّقة · المترجم)", calls.length === 2 && calls.every((c) => OKF.includes(c)), calls);
+    check("[٨] ⛔ وبلا كوكيز (credentials: \"omit\")", (PROXY.match(/credentials: "omit"/g) || []).length === 2);
     check("[٨] ⛔ ولا طباعةَ في الكونسول من كتلة الدبلجة (المفتاحُ لا يتسرّب في سجلّ)", !/console\.(log|info|debug|warn|error)\(/.test(block));
+    // #169ح — والمفتاحان يُقرآن في عامل الخدمة ⇐ **ولا طباعةَ فيه أيضاً** (سجلُّ عامل الخدمة يُفتح من صفحة الإضافات)
+    check("[٨] ⛔ ولا طباعةَ في الكونسول من وسيط Azure في عامل الخدمة", PROXY.length > 0 && !/console\.[a-z]+\(/.test(PROXY), (PROXY.match(/console\.[a-z]+\(/g) || []));
     check("[٨] ⛔ وعالمُ الصفحة لا يرى المفتاح: لا Azure في الجسر", !/microsoft\.com|Ocp-Apim/.test(MAIN));
   }
 
@@ -598,6 +606,11 @@ vm.runInContext(CONSTS.map((n) => `var ${n} = ${constOf(n)};`).join("\n") + "\n"
     // ⭐ الجولة الثالثة — دوالُّ البوب-أب الحقيقيّة على تخزينٍ مزيّف: تبديلُ المصدر يُعيد البدء (ملاحظةُ المالك ١) · المنطقةُ تُتحقَّق
     // قبل الحفظ (168ح #15) · والصوتُ يُكتب في خانة محرّكه وحدَها (168ح #17)
     const fnA = (name) => { const i = SRCP.indexOf(`function ${name}(`); const a = SRCP.slice(Math.max(0, i - 6), i) === "async " ? "async " : ""; return a + fnP(name); };
+    // #169ح — من `storage.js` بنصّهما لا بنسخة: القاعدةُ المشتركة للمفتاحين (`azKeysMerge`) وبصمتُهما لسكربت المحتوى (`azKeyTag`)
+    const STO = fs.readFileSync("storage.js", "utf8");
+    const fnS = (name) => { const i = STO.indexOf(`function ${name}(`); if (i < 0) throw new Error("لا " + name + " في storage.js"); let d = 0;
+      const a = STO.slice(Math.max(0, i - 6), i) === "async " ? "async " : "";
+      for (let j = STO.indexOf("{", i); j < STO.length; j++) { if (STO[j] === "{") d++; else if (STO[j] === "}") { d--; if (!d) return a + STO.slice(i, j + 1); } } };
     const store = { settings: {} }, sent = [];
     // عناصرُ تكفي القوائم: أبناءٌ يُمحَون بـtextContent، و`value` يُقبل إن كان بين الأبناء (كما في <select>)
     const qel = {};
@@ -627,14 +640,15 @@ vm.runInContext(CONSTS.map((n) => `var ${n} = ${constOf(n)};`).join("\n") + "\n"
         return { ok: true, state: "running", source: engineSrc };
       },
       renderDub: () => {}, document: { createElement: () => ({ value: "", textContent: "" }) }, speechSynthesis: synth, globalThis: null,
-      fetch: () => new Promise(() => {}), AbortController,
+      fetch: () => new Promise(() => {}), AbortController, crypto: require("crypto").webcrypto, TextEncoder,   // #169ح: azKeyTag
       setTimeout: (f, ms) => { const t = setTimeout(f, ms); if (t && t.unref) t.unref(); return t; }, clearTimeout };
     qctx.globalThis = qctx;
     vm.createContext(qctx);
     vm.runInContext([grab("DUB_PREF_DEFAULT").replace(/^const /, "var "), SRCP.match(/const DUB_AZ_FALLBACK = \[[\s\S]*?\];/)[0].replace(/^const /, "var "),
       SRCP.match(/const DUB_AZ_REGION = [^\n]*/)[0].replace(/^const /, "var "), "var dubSaveErr = \"\", dubRestartTo = \"\", dubAzVoices = null, dubAzVoicesFor = \"\";",
       "var dubPrefChain = Promise.resolve();",
-      fnP("dubPlatform"), fnP("dubAzRegionOf"), fnP("dubOptsFrom"), fnA("dubAzureOf"), fnA("dubPrefs"), fnA("saveDubPrefs"), fnP("onDubPrefChange"), fnA("onDubPrefChangeRun"),
+      STO.match(/const AZ_KEY_SHAPE = [^\n]*/)[0].replace(/^const /, "var "), fnS("azKeysMerge"), fnS("azKeyTag"),
+      fnP("dubPlatform"), fnP("dubAzRegionOf"), fnA("dubOptsFrom"), fnA("dubAzureOf"), fnA("dubPrefs"), fnA("saveDubPrefs"), fnP("onDubPrefChange"), fnA("onDubPrefChangeRun"),
       fnP("fillDubVoices"), fnA("dubAzVoiceList"), fnP("fillDubAzOptions"), fnA("fillDubAzVoiceSelect"), fnA("fillDubPrefsUI"), fnA("loadDubPrefsUI")].join("\n"), qctx);
     const set = (o) => Object.entries(o).forEach(([k, v]) => { const x = q$(k); if (typeof v === "boolean") x.checked = v; else x.value = v; });
     set({ dubSource: "yt", dubEngine: "azure", dubVoice: "Laila", dubRate: "auto", dubVolume: "80", dubWait: true, dubAzKey: "abcDEF0123456789abcdef0123456789",
@@ -667,6 +681,38 @@ vm.runInContext(CONSTS.map((n) => `var ${n} = ${constOf(n)};`).join("\n") + "\n"
       store.settings.dub.wait === false && sent.length === n1 + 1 && sent[sent.length - 1].opts.wait === false && store.settings.dub.azure.region === "westeurope",
       { wait: store.settings.dub.wait, sent: sent.length - n1, region: store.settings.dub.azure.region });
     q$("dubAzRegion").value = "westeurope";
+
+    // ⭐ #169ح (مراجعتُه #2) — **ما يصل سكربتَ المحتوى بصمةُ المفتاحين لا هما**، في «GVZ_DUB_SET» كما في «GVZ_DUB_START» (المسارُ نفسُه
+    // `dubOptsFrom`) — والبصمةُ محسوبةٌ هنا بغير دالّة المنتَج (`node:crypto`)، فحذفُ `azKeyTag` من `dubOptsFrom` يُحمّره
+    const RAWK = "abcDEF0123456789abcdef0123456789", RAWT = "TRK0123456789abcdefABCDEF0123456";
+    const tagOf = (k) => require("crypto").createHash("sha256").update("vz-az:" + k).digest("hex").slice(0, 32);
+    qctx.dubLast = { ok: true, state: "running", source: "azure" };
+    q$("dubAzKey").value = RAWK; q$("dubAzTrKey").value = RAWT;
+    const nK = sent.length;
+    await qctx.onDubPrefChange({ target: { id: "dubAzKey" } });
+    const mK = sent[sent.length - 1] || {}, azK = (mK.opts && mK.opts.az) || {};
+    check("[٩] ⭐ #169ح — مفتاحان محفوظان ⇐ يصل الصفحةَ بصمتاهما (SHA-256، 32 حرفاً) ولا يظهر أيٌّ منهما في رسالةٍ أُرسلت",
+      sent.length === nK + 1 && store.local && store.local.key === RAWK && store.local.trKey === RAWT &&
+      azK.key === tagOf(RAWK) && azK.trKey === tagOf(RAWT) && !JSON.stringify(sent).includes(RAWK) && !JSON.stringify(sent).includes(RAWT),
+      { sent: sent.length - nK, stored: !!(store.local && store.local.key), key: azK.key, trKey: azK.trKey });
+    q$("dubAzKey").value = ""; q$("dubAzTrKey").value = "";
+    await qctx.onDubPrefChange({ target: { id: "dubAzKey" } });
+    const azC = ((sent[sent.length - 1] || {}).opts || {}).az || {};
+    check("[٩] ⭐ ومفتاحان مُسحا ⇐ بصمتاهما «» فيعرف المحرّكُ أن لا مفتاح — لا بصمةَ لنصٍّ فارغ",
+      sent.length === nK + 2 && store.local.key === "" && store.local.trKey === "" && azC.key === "" && azC.trKey === "", { key: azC.key, trKey: azC.trKey });
+    q$("dubAzKey").value = RAWK;
+    await qctx.onDubPrefChange({ target: { id: "dubAzKey" } });
+    // ⭐ مراجعةُ #169ح الثانية: مفتاحٌ مخزَّنٌ بغير شكل المفتاح (لم يمرّ بتحقّق الحفظ: نسخةٌ قديمةٌ · تحريرٌ باليد) ⇐ بصمتُه «»
+    // فيرفض المحرّكُ «لا مفتاح» قبل أيّ طلب — ⛔ ~~بصمةٌ له فيُقال «مرفوض» عن مفتاحٍ لم يره Azure~~
+    const keep = store.local;
+    store.local = { key: "bad-key-with-dash-0123456789", trKey: "" };
+    q$("dubVolume").value = "65";
+    await qctx.onDubPrefChange({ target: { id: "dubVolume" } });
+    const azB = ((sent[sent.length - 1] || {}).opts || {}).az || {};
+    check("[٩] ⭐ مفتاحٌ مخزَّنٌ بغير شكله ⇐ بصمتُه «» (لا «فيه مفتاح» عن مفتاحٍ لن يُرسل)", azB.key === "" && store.local.key === "bad-key-with-dash-0123456789", azB);
+    store.local = keep;
+    // وشكلُ البوب-أب قبل الحفظ هو شكلُ البصمة وعامل الخدمة — ثلاثُ مواضع لحقيقةٍ واحدة تُحرس فلا تتباعد (قرار 34)
+    check("[٩] و`DUB_AZ_KEY` في البوب-أب = `AZ_KEY_SHAPE` في storage.js", String(qctx.DUB_AZ_KEY) === String(qctx.AZ_KEY_SHAPE), [String(qctx.DUB_AZ_KEY), String(qctx.AZ_KEY_SHAPE)]);
 
     // ⭐ مراجعةُ الجولة #1: تغييران سريعان للمصدر — الثاني بعد أن أُرسل الأوّلُ ولم يصل ردُّه ⇒ تنتهي الدبلجةُ على ما اختير أخيراً
     engineSrc = "yt"; qctx.dubLast = { ok: true, state: "running", source: "yt" }; qctx.sendDelay = 40;

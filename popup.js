@@ -800,7 +800,7 @@ function dubPlatform() {
 // كي لا تنقطع الدبلجة، ويُنقل في أوّل حفظ (`saveDubPrefs`) أو في `migrateAll`
 async function dubAzureOf(d) {
   const legacy = d.azure || {}, local = await readAzKeys();
-  return { ...DUB_PREF_DEFAULT.azure, ...legacy, key: local.key || legacy.key || "", trKey: local.trKey || legacy.trKey || "" };
+  return { ...DUB_PREF_DEFAULT.azure, ...legacy, ...azKeysMerge(local, legacy) };   // القاعدةُ نفسُها التي يقرأ بها عاملُ الخدمة (#169ح)
 }
 
 async function dubPrefs() {
@@ -810,9 +810,13 @@ async function dubPrefs() {
 }
 
 // ما يصل المحرّك: الحجمُ 0..1 · السرعةُ «auto» أو رقم · الصوتُ لهذا النظام
-function dubOptsFrom(pr) {
+// ⭐ #169ح — **ولا يصل المفتاحان:** بصمتُهما وحدها (`azKeyTag`) يعرف بها المحرّكُ «أفيه مفتاح؟» و«أتغيّر؟»، وطلبا Azure يرسلهما
+// عاملُ الخدمة بالمخزَّن (`azure_sw.js`) — ⛔ ~~`az: { ...pr.azure }`~~ كان يحمل المفتاحين إلى سكربت المحتوى في صفحة يوتيوب
+async function dubOptsFrom(pr) {
+  const a = pr.azure || {};
   return { source: pr.source, engine: pr.engine, volume: (Number(pr.volume) || 0) / 100, rate: pr.rate,
-    voice: pr.voice[dubPlatform()] || "", az: { ...pr.azure }, wait: pr.wait !== false };
+    voice: pr.voice[dubPlatform()] || "", wait: pr.wait !== false,
+    az: { region: a.region, voice: a.voice, trRegion: a.trRegion, key: await azKeyTag(a.key), trKey: await azKeyTag(a.trKey) } };
 }
 
 function dubSend(message) {
@@ -1064,7 +1068,7 @@ async function onDubPrefChangeRun(e) {
   }
   if (dubTabId == null) { dubRestartTo = ""; return; }
   if (dubLast && (dubLast.state === "preparing" || dubLast.state === "running")) {
-    const opts = dubOptsFrom(await dubPrefs());
+    const opts = await dubOptsFrom(await dubPrefs());
     const restart = !!dubLast.source && opts.source !== dubLast.source;
     if (!restart) dubRestartTo = "";
     const st = await dubSend(restart ? { type: "GVZ_DUB_START", opts } : { type: "GVZ_DUB_SET", opts });
@@ -1145,7 +1149,7 @@ async function toggleDub() {
   for (const t of others) {
     if (t.id !== dubTabId) chrome.tabs.sendMessage(t.id, { type: "GVZ_DUB_STOP", why: "other-tab" }, { frameId: 0 }).catch(() => {});
   }
-  dubLast = await dubSend({ type: "GVZ_DUB_START", opts: dubOptsFrom(await dubPrefs()) });
+  dubLast = await dubSend({ type: "GVZ_DUB_START", opts: await dubOptsFrom(await dubPrefs()) });
   if (dubLast && dubLast.ok === false) dubPin = dubLast;
   renderDub(dubLast);
 }
