@@ -31,7 +31,8 @@ There is no test suite. Verify UI changes manually in the browser.
 
 | File | Role |
 |------|------|
-| `manifest.json` | MV3 manifest, permissions, content-script declaration |
+| `manifest.json` | MV3 manifest, permissions, content-script declaration. **#169ط: `name` and `description` are `__MSG_extName__` / `__MSG_extDescription__` with `default_locale: "en"`** — a tool reads them through `tools/manifest-l10n.js`, never as text (`action.default_title` stays a literal: the owner localized the name and the description only) |
+| `_locales/` | **#169ط** — `en` (the default) and `ar`, each a `messages.json` with **two messages only: `extName` and `extDescription`** (owner, 2026-11-27: «التعريب يشمل اسم الإضافة ووصفها في المانيفست فقط، وما نلمس نصوص الواجهة في هذا البند»). **Shipped.** The name is the same in every locale. `tools/test-store-listing.js` [0] guards the scope (two messages only, and no `chrome.i18n` or `__MSG_` in any shipped js/html/css), and [1] that the name and the short description in `store/listing-en.md` and `store/listing-ar.md` copy each locale's messages verbatim |
 | `content.js` | Single content script injected at `document_start` in all frames. Contains: zone detection, action runner, overlay, subtitle styling, YouTube caption automation, site-profile resolver |
 | `popup.html` / `popup.js` | Toolbar popup: master switch, global enable, per-site rules, blocked-site toggle, page status, manual injection, overlay duration slider, Sound Booster slider, subtitles toggle. ⛔ ~~**YouTube control-bar mode (#107 — the ONLY place it lives; no mirror on the options page)**~~ — **moved to the options page's YouTube section 2026-08-06 (owner decision, reversing his #107 call); struck, not deleted (decision 21). It was MOVED, not copied — the "a mirror drifts" reason still holds, only which side is the mirror changed. A move of place, not a data migration: `overlay.progressBarMode` is untouched.** |
 | `options.html` / `options.js` / `options.css` | Full settings page: zone editor, grid appearance, volume indicator, overlay timing, subtitles, blocked sites, backup/restore, settings guide |
@@ -43,6 +44,7 @@ There is no test suite. Verify UI changes manually in the browser.
 | `yt_dub_main.js` | ⛔ ~~**#168 — prototype on branch `168-dub-mac`, not merged.**~~ **#168 — merged into `main` 2026-11-02 by owner decision (قرار 158): the Mac version, verified by the owner; Windows and the regression platforms follow as separate commits.** Page MAIN world, **injected on demand by the popup's «دبلِج» button — deliberately NOT in the manifest**, so no line of it runs on a page where nobody pressed it. Ops over a JSON CustomEvent bridge: `facts` (audio/caption tracks) · `capture` (the transcript from the player's own signed request — **one request of ours per video, kept in page memory so a repeat costs nothing, a circuit breaker on the first refusal, and M2+R: YouTube's sticky caption keys restored byte-for-byte**) · `show`/`hide` (make the player itself display its Arabic auto-translation — **zero requests of ours; `tlang` is refused when anyone but the player asks** — and restore CC and the sticky keys on stop; **round 3: `show` also reads the full Arabic track from the body of the player's own XHR (measured 2026-11-01 in the owner's Chrome: XHR, json3, a hook installed after page load sees it, and re-setting the same track refetches it), through a temporary `XMLHttpRequest.prototype` tap installed just before `setOption` and removed after — it only reads the response of the matching track, never alters a request — so the engine speaks exactly what YouTube shows, sentence by sentence, with lookahead; if nothing is captured it says why (`locked` · `no-request` · `unhooked:<initiatorType>` · …) and falls back to reading the displayed lines**) · `time` (player clock vs element clock, for server-stitched ads). Every decision lives in `content.js` (`dub*`), tested by `tools/test-dub-core.js` (pure) and `tools/test-dub-engine.js` (the real block and this file together on a fake player) |
 | `icons/` | Extension icons (16/32/48/128) referenced by `manifest.icons` + `action.default_icon` |
 | `tools/` | Dev-only scripts run with `node`, **never shipped** — see Packaging below |
+| `tools/manifest-l10n.js` | **#169ط** — the one resolver of `__MSG_x__` for every tool (`ext-harness.mjs` `EXT_NAME` · the name and listing guards · the permission rig), with Chrome's chain: `ar_EG` ⇒ `ar` ⇒ `default_locale`, message names case-insensitive; an unresolvable message throws |
 | `README.md` | User-facing Arabic readme |
 | `HANDOFF.md` | **Read first.** Current work state, the eleven every-session decisions, and the work protocol — **every line of it is read every session** (#81) |
 | `docs/DECISIONS.md` | Owner decisions consulted per item + decision 26's twenty witnesses |
@@ -71,10 +73,17 @@ node tools/bench-store-zip.mjs           # on demand: unzip with the system unzi
 **Its list is what is kept, not what is stripped** (decision 144): `manifest.json`, everything the manifest
 references, then everything those HTML/JS/CSS files reference (`src`/`href` · `importScripts` · `files: [...]` ·
 `getURL`), traced until nothing new appears. **A reference to a missing file, a reference into a development
-folder, or a manifest key the build does not know (`default_locale`, `web_accessible_resources`…) stops it** — teach
-it before shipping. The bytes are deterministic (sorted names, fixed 1980-01-01 time), like `make-icons.js`.
+folder, or a manifest key the build does not know (⛔ ~~`default_locale`,~~ `web_accessible_resources`…) stops it** — teach
+it before shipping. **`default_locale` is taught (#169ط):** every `_locales/<lang>/messages.json` ships (a dot folder is skipped
+and a BOM accepted, as Chrome does), and the build stops **naming which kind of stop it is** — what Chrome rejects
+(`default_locale` without its folder or the reverse · a locale with no `messages.json` · broken JSON · a message without a
+string `message`, a name outside `[A-Za-z0-9_@]` or a placeholder without `content` · a `__MSG_x__` missing from the default
+locale) **or what our policy requires** (a folder whose name is not a locale, which Chrome ignores silently · a `__MSG_x__`
+missing from another locale, where Chrome would show the default one). The bytes are deterministic (sorted names, fixed 1980-01-01 time), like `make-icons.js`.
 `tools/test-store-zip.js` guards the list and the zip; `bench-store-zip` loads it with two broken copies as
-witnesses (no `content.js` ⇒ Chrome refuses it · no `storage.js` ⇒ the options page throws).
+witnesses (no `content.js` ⇒ Chrome refuses it · no `storage.js` ⇒ the options page throws), **and reads what Chrome shows as the
+name and the description in its own language** (#169ط — an Arabic Chrome shows the Arabic description; without `_locales/ar` it
+falls back to the English one).
 ⛔ **The first upload to the store has a release condition — see `HANDOFF.md` §0** (decision 159). Nothing here uploads.
 
 What stays out — **a description now, not the mechanism**:
@@ -709,6 +718,7 @@ Two maps are built in `content.js`:
 | Add a new known player wrapper | `KNOWN_PLAYER_WRAPPER_SELECTOR` in `content.js` (used by zones full-frame + fullscreen logic) |
 | Add a new host volume adapter | `hostAdapters.set(...)` in `content.js` **and** a measured host model in `tools/volume-contract.js` — the suite counts them |
 | Add a new migration part | the object `migrateAll()` returns in `storage.js` **and** `MIGRATION_PART_TEXT` in `options.js` — the guard reads the parts from `migrateAll`'s own structure, so a part with no message turns the suite red |
+| Add a language for the store name and description (#169ط) | `_locales/<lang>/messages.json` with `extName` and `extDescription` only, a `store/listing-<lang>.md` copy, and in `tools/test-store-listing.js` its locale lists ([0] and `LOC`) **and `rules()`, which checks `en` and `ar` by name** (the name and description limits, the YouTube wording, the listing copy) — without that the suite stays green on a language nothing checks. The build ships it with no other change |
 | Add a new test file | nothing — `tools/run-tests.js` discovers it. Give it a first-line `//` description; `--list` prints it and fails without it |
 | Bump version | ⛔ **First run every on-demand rig and attribute every red** (owner decision 2026-08-04) — the list and its count are printed by `node tools/rig-list.mjs`, never hand-written — see below — then `manifest.json` `version` field (semver-ish: feature bump = minor, fix = patch) |
 

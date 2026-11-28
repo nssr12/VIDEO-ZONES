@@ -1,6 +1,6 @@
 # Store listing — English
 
-The dashboard takes the **name** and the **short description** from `manifest.json` (`name`, `description`). The two below are copies of those fields, and `tools/test-store-listing.js` fails if they drift. Paste only the **long description** into the dashboard.
+The dashboard takes the **name** and the **short description** from the package: ⛔ ~~from `manifest.json` (`name`, `description`)~~ since #169ط from `_locales/en/messages.json` (`extName`, `extDescription`), which the manifest points to. The two below are copies of those messages, and `tools/test-store-listing.js` fails if they drift. Paste only the **long description** into the dashboard.
 
 ## Name
 
