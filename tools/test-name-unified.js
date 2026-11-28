@@ -31,13 +31,21 @@ const check = (name, cond, extra) => cond
 
 const SHOWN = "VIDEO ZONES";
 const MANIFEST = JSON.parse(fs.readFileSync("manifest.json", "utf8"));
+// #169ط — **منذ التعريب `manifest.name` مفتاحٌ (`__MSG_extName__`) لا نصّ** ⇐ يُحلّ بالمحلِّل المشترك في كلّ لغةٍ في `_locales`
+// (وبلا لغةٍ ⇐ `default_locale`)، **فالحارسُ يرى ما يراه المستخدم لا المفتاح**
+const L10N = require("./manifest-l10n.js");
+const LOCALES = L10N.localesOf(".");
+const nameIn = (lang) => L10N.resolveIn(".", MANIFEST.name, lang);
 const POPUP = fs.readFileSync("popup.html", "utf8");
 const OPTIONS = fs.readFileSync("options.html", "utf8");
 
 console.log("\n=== #38د — اسم ظاهر واحد ===\n");
 
 console.log("[١] المواضع الأربعة التي يراها المستخدم");
-check("[١] `manifest.name`", MANIFEST.name === SHOWN, MANIFEST.name);
+// ⛔ ~~`MANIFEST.name === SHOWN`~~ — #169ط: المفتاحُ لا يساوي الاسم؛ **الاسمُ المحلولُ في كلّ لغةٍ هو ما يُقارَن**
+check("[١] `manifest.name` — بلا لغة (`default_locale`)", nameIn() === SHOWN, nameIn());
+for (const loc of LOCALES) check(`[١] \`manifest.name\` بلغة «${loc}» (_locales/${loc}/messages.json)`, nameIn(loc) === SHOWN, nameIn(loc));
+check("[١] ولغتان على الأقلّ تُحلّ فيهما (شرطُ الحلقة: صفرُ لغاتٍ يمرّ صامتاً)", LOCALES.length >= 2, LOCALES);
 check("[١] `action.default_title`", MANIFEST.action?.default_title === SHOWN,
   MANIFEST.action?.default_title);
 check("[١] `<title>` في الـ popup", /<title>\s*VIDEO ZONES\s*<\/title>/.test(POPUP),
@@ -54,7 +62,9 @@ console.log("\n[٢] لا اسم ظاهر مخالف في أي ملف واجهة"
 {
   const BANNED = ["Video Interaction Zones", "Remapper", "VIDEO-ZONES"];
   const FILES = [["manifest.json", fs.readFileSync("manifest.json", "utf8")],
-                 ["popup.html", POPUP], ["options.html", OPTIONS]];
+                 ["popup.html", POPUP], ["options.html", OPTIONS],
+                 // #169ط — والاسمُ يعيش الآن في رسائل اللغات، فهي ملفّاتُ واجهةٍ يُمنع فيها البديل أيضاً
+                 ...LOCALES.map((l) => [`_locales/${l}/messages.json`, fs.readFileSync(`_locales/${l}/messages.json`, "utf8")])];
   for (const [f, src] of FILES) {
     for (const bad of BANNED) {
       check(`[٢] ${f} خالٍ من «${bad}»`, !src.includes(bad),
@@ -72,7 +82,7 @@ console.log("\n[٣] الفرق المقصود بين البادئة واسم ق�
   // **تُثبَّت البادئة بالعدّ**: تغييرها سهواً يُحمّر المجموعة، وتغييرها عمداً
   // يستلزم تحديث هذا الرقم — فيصير قراراً لا انزلاقاً.
   check("[٣] بادئة `[VIDEO-ZONES]` باقية في تسعة مواضع", prefixes === 9, `العدد ${prefixes}`);
-  check("[٣] واسم قائمة السياق صار «VIDEO ZONES»", MANIFEST.name === SHOWN);
+  check("[٣] واسم قائمة السياق صار «VIDEO ZONES» (بلغة الرِكاز ar-EG — اسمُ العالم المعزول)", nameIn("ar-EG") === SHOWN, nameIn("ar-EG"));
 }
 
 // ── [٤] الوصف العربيّ في الـ popup لم يُمسّ ────────────────────────────────
@@ -94,6 +104,9 @@ console.log("\n[٥] `ext-harness.mjs` يقرأ الاسم من المانيفس�
   check("[٥] يقرأ `manifest.json` ويأخذ `name` منه",
     line.includes("manifest.json") && /\.name\b/.test(line) && line.includes("readFileSync"),
     line.trim() || "لم يوجد إسناد EXT_NAME");
+  // #169ط — **ويحلّه بالمحلِّل المشترك**: مفتاحٌ غيرُ محلول (`__MSG_extName__`) لا يطابق اسمَ أيّ عالمٍ معزول، فيعمى كلُّ رِكاز
+  check("[٥] ويحلّه من `_locales` بالمحلِّل المشترك (`resolveIn` من `manifest-l10n.js`)",
+    /resolveIn\(/.test(line) && /manifest-l10n\.js/.test(code), line.trim());
   check("[٥] ولا يحفظ أي اسم ظاهر نصّاً", !/["'`]VIDEO[ -]ZONES["'`]/.test(code),
     "وُجد اسم محفوظ نصّاً");
 }

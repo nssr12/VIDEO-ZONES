@@ -12,6 +12,9 @@
 // ⛔ **خارج البوّابة — وسببُ تأجيله هو (لا سببُ مجموعته):** يُقلع كرومَ ثلاثَ مرّاتٍ (نسختان مكسورتان والحقيقيّة) نحو دقيقة،
 // **وما يتغيّر بين كومِتٍ وكومِت — القائمةُ والمراجعُ والبايتات — يحرسه `test-store-zip.js` بلا متصفّح.** ⚠️ **وما يراه وحدَه**
 // (أن يرفض كرومُ الحزمةَ نفسَها) **لا يقع إلا ببناءٍ يُرفع** ⇒ **مُطلِقُه: كلُّ بناءٍ يُرفع إلى المتجر، وكلُّ مسٍّ لسكربت البناء أو المانيفست.**
+// ⭐ **#169ط — وخامسٌ: ما يعرضه كرومُ اسماً ووصفاً بلغته** (`developerPrivate.getExtensionInfo`، وهو ما في `chrome://extensions`):
+// كرومٌ بالعربيّة ⇐ الوصفُ العربيّ · وبالإنجليزيّة ⇐ الإنجليزيّ · والاسمُ «VIDEO ZONES» فيهما — **وشاهدُه:** نسخةٌ بلا `_locales/ar`
+// في كرومٍ عربيّ ⇐ الوصفُ الإنجليزيّ (يرجع إلى `default_locale`)، فالرِكازُ يرى أيَّ لغةٍ اختار كروم لا يفترضها.
 //
 //   node tools/bench-store-zip.mjs
 import fs from "node:fs";
@@ -19,8 +22,10 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
+import { createRequire } from "node:module";
 import { ROOT, launch, openPage, contentWorld, evalIn, serveTestPage, waitPortFree, refuseUnknownFlags } from "./ext-harness.mjs";
 import { buildStoreZip } from "./build-store-zip.mjs";
+const { messagesOf } = createRequire(import.meta.url)("./manifest-l10n.js");
 
 refuseUnknownFlags([]);
 const PORT = 9869, HTTP = 8869;
@@ -84,6 +89,31 @@ async function trial(extDir) {
   }
 }
 
+// #169ط — ما يعرضه كرومٌ بهذه اللغة اسماً ووصفاً (صفحةُ الإضافات) · وما يُرجعه `getManifest()` لصفحة الإضافة (للعلم)
+// ⚠️ **على الماك لا يضبط `--lang` لغةَ واجهة كروم** (📐 أوّلُ تشغيل: `--lang=en-US` وعرض كرومُ الوصفَ العربيّ — لغةُ النظام)
+// ⇒ تُعلَن بما يقرؤه كرومُ على الماك (`launch` بـ`macUiLang: true` ⇐ `-AppleLanguages (<لغة>)`)، **ولغةُ الواجهة تُقرأ شرطاً قبل الحكم**
+async function l10nTrial(extDir, lang) {
+  if (!(await waitPortFree(PORT))) return { loaded: false, why: `المنفذ ${PORT} مشغول` };
+  let h = null;
+  try {
+    try { h = await launch(PORT, { extPath: extDir, lang, macUiLang: true }); }
+    catch (e) { return { loaded: false, why: String(e?.message || e).slice(0, 200) }; }
+    const id = h.extensionId;
+    const ext = await openPage(PORT, "chrome://extensions/");
+    await sleep(1200);
+    const info = await evalIn(ext, `new Promise((r) => chrome.developerPrivate.getExtensionInfo(${JSON.stringify(id)}, (i) => r(i ? { name: i.name, description: i.description } : null)))`);
+    try { ext.ws.close(); } catch {}
+    const opt = await openPage(PORT, `chrome-extension://${id}/options.html`);
+    await sleep(1200);
+    const mf = await evalIn(opt, `(() => { const m = chrome.runtime.getManifest(); return { name: m.name, description: m.description, ui: chrome.i18n.getUILanguage() }; })()`).catch(() => null);
+    try { opt.ws.close(); } catch {}
+    return { loaded: true, info, mf };
+  } finally {
+    if (h) h.kill();
+    await waitPortFree(PORT);
+  }
+}
+
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "vz-store-bench-"));
 let verdictOk = false;
 try {
@@ -126,6 +156,28 @@ try {
     check("وبصفر خطأ", real.options.errors.length === 0, real.options.errors);
     check("النافذةُ صفحتُنا ومكتملة", real.popup.ours, real.popup.here);
     check("وبصفر خطأ", real.popup.errors.length === 0, real.popup.errors);
+  }
+
+  console.log("\n[4] التعريب (#169ط) — ما يعرضه كرومُ اسماً ووصفاً بلغته");
+  const AR = messagesOf(ext, "ar"), EN = messagesOf(ext, "en");
+  // ⚠️ **كرومُ بواجهةٍ عربيّة يحيط الاسمَ بعلامات اتّجاهٍ لا تُرى** (📐 «‏‪VIDEO ZONES‬‏»: U+200F U+202A … U+202C U+200F) ⇒ تُنزع قبل المقارنة
+  const bare = (x) => String(x || "").replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "");
+  if (!AR || !EN) check("الحزمةُ تحمل _locales/ar و_locales/en (شرطُ القسم)", false, { ar: !!AR, en: !!EN });
+  else {
+    const ar = await l10nTrial(ext, "ar-EG"), en = await l10nTrial(ext, "en-US");
+    console.log(`  · كرومٌ بالعربيّة: ${JSON.stringify(ar.info)} · getManifest: ${JSON.stringify(ar.mf)}`);
+    console.log(`  · كرومٌ بالإنجليزيّة: ${JSON.stringify(en.info)} · getManifest: ${JSON.stringify(en.mf)}`);
+    check("كرومٌ بالعربيّة: لغةُ واجهته عربيّة (شرطُ الحالة)", /^ar/.test(ar.mf?.ui || ""), ar.mf);
+    check("كرومٌ بالإنجليزيّة: لغةُ واجهته إنجليزيّة (شرطُ الحالة)", /^en/.test(en.mf?.ui || ""), en.mf);
+    check("كرومٌ بالعربيّة ⇐ الاسمُ «VIDEO ZONES» والوصفُ العربيّ", bare(ar.info?.name) === "VIDEO ZONES" && ar.info?.description === AR.extDescription.message, ar);
+    check("كرومٌ بالإنجليزيّة ⇐ الاسمُ «VIDEO ZONES» والوصفُ الإنجليزيّ", bare(en.info?.name) === "VIDEO ZONES" && en.info?.description === EN.extDescription.message, en);
+    // الشاهد: بلا _locales/ar ⇐ يرجع كرومٌ عربيٌّ إلى default_locale — فالقسمُ يرى اختيارَ كروم للّغة
+    const d = path.join(tmp, "no-ar");
+    fs.cpSync(ext, d, { recursive: true });
+    fs.rmSync(path.join(d, "_locales", "ar"), { recursive: true, force: true });
+    const noAr = await l10nTrial(d, "ar-EG");
+    console.log(`  · بلا _locales/ar وكرومٌ بالعربيّة: ${JSON.stringify(noAr.info)} · ${JSON.stringify(noAr.mf)}`);
+    check("شاهد: بلا _locales/ar ⇐ كرومٌ عربيٌّ يعرض الوصفَ الإنجليزيّ (default_locale)", /^ar/.test(noAr.mf?.ui || "") && noAr.info?.description === EN.extDescription.message, noAr);
   }
   verdictOk = fail === 0;
 } catch (e) {

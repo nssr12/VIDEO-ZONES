@@ -24,8 +24,11 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
-import { ROOT, launch, openPage, evalIn, waitPortFree, refuseUnknownFlags } from "./ext-harness.mjs";
+import { createRequire } from "node:module";
+import { ROOT, launch, openPage, evalIn, waitPortFree, refuseUnknownFlags, HARNESS_LANG } from "./ext-harness.mjs";
 import { shippedFiles } from "./build-store-zip.mjs";
+// #169ط — الوصفُ في المانيفست مفتاحٌ منذ التعريب، وكرومُ يعرضه محلولاً بلغته ⇐ يُقارَن المحلول
+const { resolveIn, localesOf } = createRequire(import.meta.url)("./manifest-l10n.js");
 
 refuseUnknownFlags([]);
 const PORT = 9871;
@@ -57,15 +60,31 @@ const VARIANTS = [
 ];
 
 // نسخةٌ من ملفّات الإضافة المشحونة بمانيفستٍ نختاره
+// ⚠️ #169ط — **و`_locales` تتبع المانيفست لا القائمة:** كرومُ يرفض `_locales` بلا `default_locale` (مانيفستُ main · الشاهدان)
+// ويرفض `default_locale` بلا `_locales` (الفرعُ مكتوباً فوق نسخة main عند الترقية) ⇒ تُنسخ مع مانيفستٍ يذكرها وتُحذف مع غيره
+function writeManifest(dir, manifest) {
+  fs.rmSync(path.join(dir, "_locales"), { recursive: true, force: true });
+  if (manifest.default_locale) {
+    for (const f of shippedFiles(ROOT).filter((x) => x.startsWith("_locales/"))) {
+      fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+      fs.copyFileSync(path.join(ROOT, f), path.join(dir, f));
+    }
+  }
+  fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify(manifest, null, 2));
+}
 function makeCopy(dir, manifest) {
-  for (const f of shippedFiles(ROOT)) {
+  for (const f of shippedFiles(ROOT).filter((x) => !x.startsWith("_locales/"))) {
     const to = path.join(dir, f);
     fs.mkdirSync(path.dirname(to), { recursive: true });
     fs.copyFileSync(path.join(ROOT, f), to);
   }
-  fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify(manifest, null, 2));
+  writeManifest(dir, manifest);
   return dir;
 }
+// ما يعرضه كرومُ وصفاً للفرع — **بأيّ لغةٍ كانت واجهتُه** — به تُعرف أنّ الترقيةَ وقعت. ⛔ ~~بلغة الرِكاز وحدَها~~ (مراجعةُ #169ط:
+// على ماكٍ بالإنجليزيّة لا يضبط `--lang` الواجهةَ (#171)، فكان يرى الوصفَ الإنجليزيّ ويحكم «لم تقع الترقية» وقد وقعت)
+const BRANCH_DESCS = [HARNESS_LANG, ...localesOf(ROOT)].map((l) => resolveIn(ROOT, BRANCH.description, l));
+const isBranchDesc = (d) => BRANCH_DESCS.includes(d);
 
 const lines = (info) => (info?.permissions?.simplePermissions || []).map((p) => p.message + (p.submessages?.length ? ` (${p.submessages.join(" · ")})` : ""));
 
@@ -112,7 +131,7 @@ try {
   check("الفرعُ الجديد (كما سيثبّته مستخدمُ المتجر) ⇐ لا «سجل التصفح»", !detail.branch.lines.some((x) => HISTORY.test(x)), detail.branch.lines);
 
   console.log("\n[3] الترقية: main ⇐ الفرع بإعادة التحميل — مسارُ كروم المالك");
-  fs.writeFileSync(path.join(dirs.upgrade, "manifest.json"), JSON.stringify(BRANCH, null, 2));
+  writeManifest(dirs.upgrade, BRANCH);
   // زرُّ ↻ لا يظهر إلا في «وضع مطوّر البرامج» — والمالكُ فيه. ⛔ **ولا `failQuietly`**: خطأُ إعادة التحميل يُقرأ لا يُبتلع
   const dev = await evalIn(ext, `new Promise((r) => chrome.developerPrivate.updateProfileConfiguration({ inDeveloperMode: true }, () => r(chrome.runtime.lastError ? chrome.runtime.lastError.message : "ok")))`);
   console.log(`  · وضعُ المطوّر: ${dev}`);
@@ -122,13 +141,13 @@ try {
   let up = null;
   for (let t = 0; t < 30; t++) {
     up = await info(ids.upgrade);
-    if (up?.description === BRANCH.description) break;
+    if (isBranchDesc(up?.description)) break;
     await sleep(500);
   }
   detail.after = { lines: lines(up), version: up?.version, description: up?.description };
   console.log(`  · إعادةُ التحميل: ${rel}`);
-  const loaded = check("إعادةُ التحميل قرأت المانيفست الجديد (الوصفُ وصفُ الفرع)", detail.after.description === BRANCH.description, detail.after.description);
-  if (detail.after.description === BRANCH.description) {
+  const loaded = check("إعادةُ التحميل قرأت المانيفست الجديد (الوصفُ وصفُ الفرع)", isBranchDesc(detail.after.description), detail.after.description);
+  if (isBranchDesc(detail.after.description)) {
     console.log(`  · بعد الترقية: ${JSON.stringify(detail.after.lines)}`);
     const stays = detail.after.lines.some((x) => HISTORY.test(x));
     console.log(`  ⇐ ${stays ? "⚠️ السطرُ يبقى بعد الترقية والمانيفستُ بلا tabs — أثرٌ من منحٍ سابق لا من المانيفست الحاليّ" : "السطرُ يزول بالترقية — فما رآه المالك ليس من هذا المسار"}`);

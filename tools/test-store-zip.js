@@ -44,6 +44,8 @@ const M = (extra = {}) => JSON.stringify({ manifest_version: 3, name: "x", versi
     check("storage.js (من صفحتَي HTML و importScripts)", list.includes("storage.js"));
     check("yt_dub_main.js (من files: [...] في popup.js وحدَه)", list.includes("yt_dub_main.js"));
     check("options.css (من <link href> في options.html)", list.includes("options.css"));
+    check("ورسائلُ اللغتين (من default_locale — #169ط)", ["_locales/ar/messages.json", "_locales/en/messages.json"].every((f) => list.includes(f)),
+      list.filter((f) => f.startsWith("_locales/")));
     check("لا شيءَ من مجلّدات التطوير", !list.some((f) => /^(tools|docs|node_modules|\.git|\.claude|store|dist)\//.test(f)), list);
     check("ولا توثيق (.md)", !list.some((f) => /\.md$/i.test(f)), list);
     // شاهدٌ أنها قائمةُ إبقاء: ملفّاتٌ في الجذر لا يذكرها أحد ⇐ لا تُشحن، ولم تُسمَّ في البناء
@@ -62,12 +64,51 @@ const M = (extra = {}) => JSON.stringify({ manifest_version: 3, name: "x", versi
       JSON.stringify(list) === JSON.stringify(["bg.js", "lib.js", "manifest.json", "p.html", "p.js"]), list);
     check("مرجعٌ إلى ملفٍّ غائب ⇐ يُوقف ويُسمّيه",
       throwsWith(() => B.shippedFiles(fakeRoot({ "manifest.json": M(), "bg.js": 'importScripts("gone.js");', "p.html": "" })), /غائب.*gone\.js/));
+    // ⛔ ~~`default_locale` شاهداً لمفتاحٍ لا يعرفه البناء~~ — #169ط: عُلِّمه البناء ⇒ الشاهدُ مفتاحٌ ما زال غيرَ معروف
     check("مفتاحٌ في المانيفست لا يعرفه البناء ⇐ يُوقف ويُسمّيه",
-      throwsWith(() => B.shippedFiles(fakeRoot({ "manifest.json": M({ default_locale: "ar" }), "bg.js": "", "p.html": "" })), /default_locale/));
+      throwsWith(() => B.shippedFiles(fakeRoot({ "manifest.json": M({ web_accessible_resources: [] }), "bg.js": "", "p.html": "" })), /web_accessible_resources/));
     check("مرجعٌ إلى tools/ ⇐ يُوقف",
       throwsWith(() => B.shippedFiles(fakeRoot({ "manifest.json": M(), "bg.js": 'importScripts("tools/x.js");', "tools/x.js": "", "p.html": "" })), /تطوير/));
     check("مرجعٌ خارج الجذر ⇐ يُوقف",
       throwsWith(() => B.shippedFiles(fakeRoot({ "manifest.json": M(), "bg.js": 'importScripts("../x.js");', "p.html": "" })), /خارج/));
+    // #169ط — التعريب: رسائلُ كلِّ لغةٍ تُشحن، وما يرفضه كرومُ أو يُظهره مفتاحاً خاماً يُوقف البناء
+    const LOC = (msgs) => JSON.stringify(msgs);
+    const MSGS = { extName: { message: "x" }, extDescription: { message: "y" } };
+    const ML = M({ name: "__MSG_extName__", description: "__MSG_extDescription__", default_locale: "en" });
+    const loc = B.shippedFiles(fakeRoot({ "manifest.json": ML, "bg.js": "", "p.html": "",
+      "_locales/en/messages.json": LOC(MSGS), "_locales/ar/messages.json": LOC(MSGS), "_locales/ar/notes.txt": "x" }));
+    check("⭐ default_locale ⇐ رسائلُ كلِّ لغةٍ تُشحن، ولا غيرُها من _locales",
+      JSON.stringify(loc) === JSON.stringify(["_locales/ar/messages.json", "_locales/en/messages.json", "bg.js", "manifest.json", "p.html"]), loc);
+    check("default_locale ولا _locales ⇐ يُوقف",
+      throwsWith(() => B.shippedFiles(fakeRoot({ "manifest.json": ML, "bg.js": "", "p.html": "" })), /_locales/));
+    check("default_locale ولا لغتُه في _locales ⇐ يُوقف",
+      throwsWith(() => B.shippedFiles(fakeRoot({ "manifest.json": ML, "bg.js": "", "p.html": "", "_locales/ar/messages.json": LOC(MSGS) })), /_locales\/en/));
+    check("_locales بلا default_locale ⇐ يُوقف (كرومُ يرفضها)",
+      throwsWith(() => B.shippedFiles(fakeRoot({ "manifest.json": M(), "bg.js": "", "p.html": "", "_locales/en/messages.json": LOC(MSGS) })), /default_locale/));
+    check("لغةٌ بلا messages.json ⇐ يُوقف ويُسمّيها",
+      throwsWith(() => B.shippedFiles(fakeRoot({ "manifest.json": ML, "bg.js": "", "p.html": "", "_locales/en/messages.json": LOC(MSGS), "_locales/fr/x.txt": "" })), /_locales\/fr\/messages\.json/));
+    check("messages.json تالف ⇐ يُوقف ويُسمّيه",
+      throwsWith(() => B.shippedFiles(fakeRoot({ "manifest.json": ML, "bg.js": "", "p.html": "", "_locales/en/messages.json": "{" })), /_locales\/en\/messages\.json/));
+    check("__MSG_x__ بلا رسالةٍ في لغةٍ ما ⇐ يُوقف ويُسمّي المفتاحَ واللغة",
+      throwsWith(() => B.shippedFiles(fakeRoot({ "manifest.json": ML, "bg.js": "", "p.html": "", "_locales/en/messages.json": LOC(MSGS),
+        "_locales/ar/messages.json": LOC({ extName: { message: "x" } }) })), /_locales\/ar\/messages\.json.*__MSG_extdescription__/i));
+    // ⭐ مراجعةُ #169ط: **ما يرفضه كرومُ في الرسائل نفسِها يُوقف، وما يقبله لا يُوقف** — وسببُ كلِّ توقّفٍ في رسالته بعينه
+    const withAr = (ar, extra = {}) => fakeRoot({ "manifest.json": ML, "bg.js": "", "p.html": "", "_locales/en/messages.json": LOC(MSGS), "_locales/ar/messages.json": ar, ...extra });
+    check("رسالةٌ بلا «message» ⇐ يُوقف (كرومُ يرفض الإضافة بهذه اللغة)",
+      throwsWith(() => B.shippedFiles(withAr(LOC({ ...MSGS, extra: { description: "d" } }))), /«extra».*message.*كرومُ يرفض/));
+    check("واسمُ رسالةٍ بغير [A-Za-z0-9_@] ⇐ يُوقف",
+      throwsWith(() => B.shippedFiles(withAr(LOC({ ...MSGS, "a-b": { message: "x" } }))), /«a-b»/));
+    check("وعنصرٌ نائبٌ بلا «content» ⇐ يُوقف",
+      throwsWith(() => B.shippedFiles(withAr(LOC({ ...MSGS, p: { message: "$x$", placeholders: { x: { example: "1" } } } }))), /content/));
+    check("ومجلّدٌ اسمُه ليس لغةً (en-US بشَرطة) ⇐ يُوقف بأنّ كرومَ يتجاهله — لا «يرفض»",
+      throwsWith(() => B.shippedFiles(withAr(LOC(MSGS), { "_locales/en-US/messages.json": LOC(MSGS) })), /ليس لغةً.*يتجاهله/));
+    check("ومفتاحٌ ناقصٌ في لغةٍ غيرِ الافتراضيّة ⇐ يُوقف بسياستنا — لا «كرومُ يرفض»",
+      throwsWith(() => B.shippedFiles(withAr(LOC({ extName: { message: "x" } }))), /سياستُنا/));
+    check("وناقصٌ في الافتراضيّة ⇐ يُوقف بأنّ كرومَ يرفض",
+      throwsWith(() => B.shippedFiles(fakeRoot({ "manifest.json": ML, "bg.js": "", "p.html": "", "_locales/en/messages.json": LOC({ extName: { message: "x" } }) })), /كرومُ يرفض/));
+    const dotted = B.shippedFiles(withAr("\uFEFF" + LOC(MSGS), { "_locales/.cache/x.txt": "x" }));
+    check("⭐ ومجلّدٌ يبدأ بنقطة يُتخطّى، وعلامةُ BOM أوّلَ الملفّ تُقبل — كما يفعل كروم",
+      JSON.stringify(dotted.filter((f) => f.startsWith("_locales/"))) === JSON.stringify(["_locales/ar/messages.json", "_locales/en/messages.json"]), dotted);
     check("الروابطُ البعيدة ليست ملفّات (https: · data: · #)",
       B.shippedFiles(fakeRoot({ "manifest.json": M(), "bg.js": "", "p.html": '<a href="https://x.y/a.js"></a><img src="data:,x"><a href="#t"></a>' })).length === 3);
   }

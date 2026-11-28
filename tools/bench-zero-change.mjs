@@ -48,21 +48,19 @@ import {
   ROOT, launch, configure, openPage, contentWorld, evalIn,
   serveTestPage, wheelProbe, ZONE_B1, ZONE_B2
 , killChrome } from "./ext-harness.mjs";
+import { shippedFiles } from "./build-store-zip.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---- بناءا الإضافة ---------------------------------------------------------
-const SHIP = ["manifest.json", "content.js", "popup.html", "popup.js", "options.html",
-              "options.js", "options.css", "storage.js", "yt_quality_main.js", "background.js"];
-
+// ⛔ ~~`const SHIP = ["manifest.json", "content.js", …]` قائمةٌ بيد~~ — #169ط: فاتتها `settings-ui.js` و`yt_dub_main.js`، **ويومَ
+// عُرِّبت الإضافةُ صار مانيفستُها يذكر `default_locale` ونسخةٌ بلا `_locales` يرفضها كرومُ أصلاً** ⇒ **ما يُشحن هو ما يُنسخ**:
+// القائمةُ المشتقّةُ من المراجع نفسُها التي يبني بها zip المتجر (`tools/build-store-zip.mjs`، قرار 144)
 function buildExt(tag, contentJs) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `vz-ext-${tag}-`));
-  for (const f of SHIP) {
-    if (fs.existsSync(path.join(ROOT, f))) fs.copyFileSync(path.join(ROOT, f), path.join(dir, f));
-  }
-  fs.mkdirSync(path.join(dir, "icons"), { recursive: true });
-  for (const f of fs.readdirSync(path.join(ROOT, "icons"))) {
-    fs.copyFileSync(path.join(ROOT, "icons", f), path.join(dir, "icons", f));
+  for (const f of shippedFiles(ROOT)) {
+    fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+    fs.copyFileSync(path.join(ROOT, f), path.join(dir, f));
   }
   fs.writeFileSync(path.join(dir, "content.js"), contentJs);
   return dir;

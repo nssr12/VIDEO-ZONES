@@ -34,8 +34,14 @@ const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // اسم الإضافة كما يظهر للعالم المعزول — يُقرأ من المانيفست لا يُثبَّت هنا.
+// #169ط — **ومنذ التعريب يُحلّ من `_locales` بلغة كروم الذي يُشغّله الرِكاز** (`HARNESS_LANG`): `manifest.name` صار
+// `__MSG_extName__`، والعالمُ المعزول يحمل الاسمَ المحلول. ⚠️ **والاسمُ واحدٌ في كلّ لغة** (`tools/test-name-unified.js`)،
+// فتشغيلٌ بلغةٍ أخرى (`launch(port, { lang })`) يجد العالمَ بالاسم نفسِه.
 import fs from "node:fs";
-export const EXT_NAME = JSON.parse(fs.readFileSync(path.join(ROOT, "manifest.json"), "utf8")).name;
+import { createRequire } from "node:module";
+const { resolveIn } = createRequire(import.meta.url)("./manifest-l10n.js");
+export const HARNESS_LANG = "ar-EG";   // بيئة المنتج — تُعلَن ولا تُورَث (انظر أدناه) — #169ط: قبل `EXT_NAME` الذي يُحلّ بها
+export const EXT_NAME = resolveIn(ROOT, JSON.parse(fs.readFileSync(path.join(ROOT, "manifest.json"), "utf8")).name, HARNESS_LANG);
 
 export async function connect(url) {
   const ws = new WebSocket(url);
@@ -55,9 +61,8 @@ export async function connect(url) {
 }
 
 // يُشغّل كروم، ويحمّل الإضافة إن طُلب. `withExtension: false` هو **الشاهد السالب**.
-export const HARNESS_LANG = "ar-EG";   // بيئة المنتج — تُعلَن ولا تُورَث (انظر أدناه)
 export async function launch(port, { withExtension = true, extra = [], extPath = ROOT,
-                                     lang = HARNESS_LANG } = {}) {
+                                     lang = HARNESS_LANG, macUiLang = false } = {}) {
   // ⛔ **فحصٌ قَبْليّ: أيجيب أحدٌ على المنفذ قبل أن نُشغّل؟** (2026-08-03)
   // **الموعد بيننا وبين كروم هو المنفذ**، فكروم متسرّبٌ من تشغيلةٍ سابقة **يردّ
   // على النداء** فنتّصل به — **ونقيس البناء الذي حُمِّل فيه لا بناءنا**.
@@ -74,6 +79,7 @@ export async function launch(port, { withExtension = true, extra = [], extPath =
   } catch (e) {
     if (String(e?.message || "").startsWith("المنفذ")) throw e;   // رفضُنا لا فشل الاتصال
   }
+  const macLang = macUiLang && process.platform === "darwin" ? ["-AppleLanguages", `(${lang})`] : [];
   const proc = spawn(CHROME, [
     "--headless=new", "--disable-gpu", "--no-first-run", "--mute-audio",
     "--no-default-browser-check", "--autoplay-policy=no-user-gesture-required",
@@ -85,9 +91,15 @@ export async function launch(port, { withExtension = true, extra = [], extPath =
     // ⇒ **العربية مقصودة هنا لأنها بيئة المنتج**: واجهته RTL، ومنصّاته اليدوية
     // تُنفَّذ على واجهة عربية. ومن أراد قياس تخطيط آخر **يُعلنه صراحةً** ولا يرثه.
     `--lang=${lang}`, `--accept-lang=${lang}`,
+    // ⚠️ #169ط — **وعلى الماك لا يضبط `--lang` لغةَ واجهة كروم** (📐 2026-11-28: `--lang=en-US` ⇒ `chrome.i18n.getUILanguage()`
+    // «ar»، لغةُ النظام، و`navigator.language` «en-US» — فالترويسةُ تتبعه والواجهةُ لا) ⇒ **`macUiLang: true` يُعلنها بما يقرؤه
+    // كرومُ هناك**: `-AppleLanguages (<لغة>)`، **وبلا `about:blank`** — كرومُ بلا واجهة يرفض هدفين («Multiple targets are not
+    // supported in headless mode») وقيمةُ `-AppleLanguages` تُقرأ هدفاً (يُفتح «http://(en-us)/»). ⛔ **وليس الافتراضَ:** تغييرُه
+    // يمسّ كلَّ رِكاز — حدٌّ مسجَّلٌ (#171) لا يُصلح هنا
+    ...macLang,
     ...extra,
     `--user-data-dir=/tmp/vz-ext-${port}-${process.pid}-${Math.floor(port * 7919 % 100000)}`,
-    `--remote-debugging-port=${port}`, "about:blank"
+    `--remote-debugging-port=${port}`, ...(macLang.length ? [] : ["about:blank"])
   ], { stdio: "ignore" });
   let version = null;
   for (let i = 0; i < 80; i++) {

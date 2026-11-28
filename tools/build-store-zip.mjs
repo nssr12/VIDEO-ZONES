@@ -6,7 +6,15 @@
 // قد يُضاف غداً فتتقادم بالبناء — ملفٌّ جديدٌ في الجذر كان سيُشحن صامتاً. ⇒ **يُشحن ما يُشار إليه فقط**: المانيفست وما
 // يذكره · وما تذكره صفحاتُ HTML (`src` · `href`) · وما يذكره الكودُ (`importScripts` · `files: [...]` · `getURL`) — تتبّعاً
 // حتى لا يظهر جديد. **ومرجعٌ إلى ملفٍّ غائبٍ يُوقف البناء** (zip يُرفض عند التحميل خيرٌ من zip يُرفع ناقصاً) · **ومفتاحٌ في
-// المانيفست لا يعرفه البناءُ يُوقفه أيضاً** (`default_locale` · `web_accessible_resources` …): يُعلَّم قبل أن يُشحن ناقصاً.
+// المانيفست لا يعرفه البناءُ يُوقفه أيضاً** (⛔ ~~`default_locale` ·~~ `web_accessible_resources` …): يُعلَّم قبل أن يُشحن ناقصاً.
+// ⭐ **#169ط — وعُلِّم `default_locale`:** يُشير إلى شجرة `_locales` كلِّها (كرومُ يقرأ كلَّ `_locales/<لغة>/messages.json`) ⇐ تُشحن
+// رسائلُ كلِّ لغة. **ويُوقف البناءَ — وسببُه في رسالته بعينه، فما يرفضه كرومُ غيرُ ما تشترطه سياستُنا:**
+// 📖 **ما يرفضه كروم** (`extension_l10n_util` · `MessageBundle`): `_locales` بلا `default_locale` أو العكس · لغةٌ بلا
+// `messages.json` · JSON تالف · رسالةٌ بلا `message` نصّاً أو باسمٍ غيرِ `[A-Za-z0-9_@]` أو بعنصرٍ نائبٍ بلا `content` ·
+// و`__MSG_x__` بلا رسالةٍ في `default_locale`. ⭐ **وما تشترطه سياستُنا ولا يرفضه كروم:** مجلّدٌ اسمُه ليس لغةً (يتجاهله كرومُ
+// صامتاً فلا تظهر ترجمتُه) · و`__MSG_x__` ناقصٌ في لغةٍ غيرِ الافتراضيّة (يعرض كرومُ نصَّ `default_locale`، ولكلّ لغةٍ اسمُها
+// ووصفُها). ⛔ ~~«ما يرفضه كروم أو يُظهره مفتاحاً خاماً» عن الكلّ~~ — مراجعةُ #169ط: كان يقول «كرومُ يرفض» عمّا يقبله.
+// ومجلّدٌ يبدأ بنقطة يُتخطّى كما يتخطّاه كروم، وعلامةُ BOM أوّلَ الملفّ تُنزع كما ينزعها قارئُ كروم.
 //
 // ⭐ **حتميّ:** المُدخلُ نفسُه ⇐ البايتاتُ نفسُها (أسماءٌ مرتّبة · وقتٌ ثابت 1980-01-01) — كـ`make-icons.js`.
 // **ولا اعتماديّات:** `zlib` وحده. وشاهدُ أن ملفَّنا يُقرأ بقارئٍ غيرِ قارئنا: `tools/bench-store-zip.mjs` يفكّه بـ`unzip` النظام
@@ -24,8 +32,9 @@ import { fileURLToPath } from "node:url";
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 // مفاتيحُ المانيفست التي يعرف البناءُ ما تُشير إليه — وغيرُها يُوقفه (انظر الرأس)
-const KNOWN_MANIFEST_KEYS = new Set(["manifest_version", "name", "version", "description", "permissions",
+const KNOWN_MANIFEST_KEYS = new Set(["manifest_version", "name", "version", "description", "default_locale", "permissions",
   "host_permissions", "icons", "action", "background", "content_scripts", "options_page"]);
+const MSG_RE = /__MSG_([A-Za-z0-9_@]+)__/g;
 // مجلّداتُ التطوير: **ليست قائمةَ النزع** — القائمةُ تُشتقّ من المراجع. هذا حارسٌ ثانٍ: مرجعٌ إليها خطأٌ يُوقف البناء
 const NEVER_SHIPPED = /^(tools|docs|node_modules|\.git|\.claude|dist|store)\//;
 
@@ -64,6 +73,57 @@ function refsInCss(src) {
   return out;
 }
 
+// اسمُ لغةٍ يعرفه كروم: «ar» · «en_GB» · «es_419» · «fil» — ⚠️ **تقريبٌ لقائمة كروم لا القائمةُ نفسُها**، يكفي لِما نشحنه
+// (و«en-US» بشَرطةٍ ليس منه: يتجاهله كروم)
+const LOCALE_NAME = /^[a-z]{2,3}(_[A-Z]{2}|_[0-9]{3})?$/;
+const MSG_NAME = /^[A-Za-z0-9_@]+$/;
+// نصُّ JSON كما يقرؤه كروم: علامةُ BOM أوّلَه تُنزع (يقبلها قارئُه، ويرفضها `JSON.parse`)
+export const readJsonText = (text) => JSON.parse(String(text).replace(/^\uFEFF/, ""));
+
+// #169ط — `default_locale` ⇐ رسائلُ كلِّ لغةٍ في `_locales` (مرتّبة)، بعد أن يُتحقَّق ممّا يرفضه كروم وممّا تشترطه سياستُنا
+function localeFiles(root, m) {
+  const dir = path.join(root, "_locales");
+  const has = fs.existsSync(dir);
+  if (!m.default_locale) {
+    if (has) throw new Error("مجلّد _locales موجودٌ وdefault_locale غائبٌ عن manifest.json — كرومُ يرفض الإضافة");
+    return [];
+  }
+  if (!has) throw new Error(`default_locale «${m.default_locale}» ولا مجلّد _locales — كرومُ يرفض الإضافة`);
+  // ومجلّدٌ يبدأ بنقطة يُتخطّى كما يتخطّاه كروم
+  const locs = fs.readdirSync(dir).filter((d) => !d.startsWith(".") && fs.statSync(path.join(dir, d)).isDirectory()).sort();
+  const odd = locs.filter((l) => !LOCALE_NAME.test(l));
+  if (odd.length) throw new Error(`مجلّدٌ في _locales اسمُه ليس لغةً: ${odd.join("، ")} — يتجاهله كرومُ صامتاً فلا تظهر ترجمتُه (سياستُنا: لا يُشحن)`);
+  if (!locs.includes(m.default_locale)) throw new Error(`default_locale «${m.default_locale}» ولا _locales/${m.default_locale}/ — كرومُ يرفض الإضافة`);
+  const keys = [...JSON.stringify(m).matchAll(MSG_RE)].map((x) => x[1].toLowerCase());
+  const out = [];
+  for (const l of locs) {
+    const rel = `_locales/${l}/messages.json`;
+    if (!fs.existsSync(path.join(root, rel))) throw new Error(`لغةٌ بلا messages.json: ${rel} — كرومُ يرفض الإضافة`);
+    let msgs;
+    try { msgs = readJsonText(fs.readFileSync(path.join(root, rel), "utf8")); }
+    catch (e) { throw new Error(`${rel} ليس JSON صالحاً: ${e.message} — كرومُ يرفض الإضافة`); }
+    // 📖 ما يفحصه كرومُ في كلّ رسالةٍ حين يحمّل هذه اللغة (`MessageBundle`) — ويرفض الإضافةَ إن خالفته
+    if (!msgs || typeof msgs !== "object" || Array.isArray(msgs)) throw new Error(`${rel} ليس كائنَ رسائل — كرومُ يرفض الإضافة`);
+    for (const [k, v] of Object.entries(msgs)) {
+      const why = !MSG_NAME.test(k) ? "اسمُها ليس [A-Za-z0-9_@]"
+        : !v || typeof v !== "object" || typeof v.message !== "string" ? "بلا «message» نصّاً"
+        : v.placeholders !== undefined && (!v.placeholders || typeof v.placeholders !== "object" ||
+            !Object.values(v.placeholders).every((p) => p && typeof p.content === "string")) ? "عنصرٌ نائبٌ بلا «content» نصّاً" : "";
+      if (why) throw new Error(`${rel}: الرسالةُ «${k}» ${why} — كرومُ يرفض الإضافة حين تكون لغتُه «${l}»`);
+    }
+    const have = new Set(Object.keys(msgs).map((k) => k.toLowerCase()));
+    const missing = keys.filter((k) => !have.has(k));
+    if (missing.length) {
+      const list = missing.map((k) => `__MSG_${k}__`).join("، ");
+      throw new Error(l === m.default_locale
+        ? `${rel} بلا رسالةٍ لـ${list} الذي في manifest.json — كرومُ يرفض الإضافة`
+        : `${rel} بلا رسالةٍ لـ${list} الذي في manifest.json — سياستُنا: لكلّ لغةٍ اسمُها ووصفُها (كرومُ كان سيعرض نصَّ «${m.default_locale}»)`);
+    }
+    out.push(rel);
+  }
+  return out;
+}
+
 // ما يُشحن: المانيفست وكلُّ ما يُشار إليه منه تتبّعاً. يرمي على مرجعٍ غائب أو خارجٍ عن الجذر أو داخلَ مجلّدات التطوير
 export function shippedFiles(root = ROOT) {
   const manifest = JSON.parse(fs.readFileSync(path.join(root, "manifest.json"), "utf8"));
@@ -80,6 +140,7 @@ export function shippedFiles(root = ROOT) {
     queue.push(rel);
   };
   for (const r of refsInManifest(manifest)) add(r, "manifest.json");
+  for (const r of localeFiles(root, manifest)) add(r, "manifest.json (default_locale)");
   while (queue.length) {
     const rel = queue.shift();
     const ext = path.extname(rel).toLowerCase();

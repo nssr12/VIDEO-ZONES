@@ -1,0 +1,10 @@
+{
+  "extName": {
+    "message": "VIDEO ZONES",
+    "description": "The extension's name, the same in every language. It never contains the word YouTube (store rule set by the owner)."
+  },
+  "extDescription": {
+    "message": "Control HTML5 video on any site: 3×3 on-video zones, wheel, key and mouse remaps, subtitle styling and a volume booster.",
+    "description": "The manifest description: the store's summary line and the line under the name on chrome://extensions. At most 132 characters; YouTube may appear only as \"works on YouTube\"."
+  }
+}

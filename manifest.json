@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "VIDEO ZONES",
+  "name": "__MSG_extName__",
   "version": "2.19.0",
-  "description": "Control HTML5 video on any site: 3×3 on-video zones, wheel, key and mouse remaps, subtitle styling and a volume booster.",
+  "description": "__MSG_extDescription__",
+  "default_locale": "en",
   "permissions": [
     "storage",
     "scripting"
